@@ -83,6 +83,7 @@ import {
 } from "@/lib/workshop/constants";
 import {
   formatCpf,
+  formatCustomerCpf,
   formatCurrency,
   formatDate,
   formatDateTime,
@@ -1063,7 +1064,7 @@ function CustomersView({
     if (customer.deletedAt) return false;
     const query = filter.trim().toLowerCase();
     if (!query) return true;
-    return customer.name.toLowerCase().includes(query) || customer.cpf.includes(normalizeCpf(query)) || customer.phone.includes(normalizePhone(query));
+    return customer.name.toLowerCase().includes(query) || (!customer.noCpf && customer.cpf.includes(normalizeCpf(query))) || customer.phone.includes(normalizePhone(query));
   });
 
   if (selectedCustomer) {
@@ -1102,7 +1103,7 @@ function CustomersView({
                   {customer.name}
                 </span>
                 <span className="tabular mt-0.5 block truncate text-[13px] text-zinc-500">
-                  {formatCpf(customer.cpf)} · {formatPhone(customer.phone)}
+                  {formatCustomerCpf(customer)} · {formatPhone(customer.phone)}
                 </span>
               </span>
               <ChevronRight className="size-[18px] shrink-0 text-zinc-300" />
@@ -1175,7 +1176,7 @@ function CustomerProfile({
               </button>
             </div>
             <p className="tabular mt-1 text-[13px] text-zinc-500">
-              {formatCpf(customer.cpf)} · {formatPhone(customer.phone)}
+              {formatCustomerCpf(customer)} · {formatPhone(customer.phone)}
             </p>
             <p className="mt-0.5 truncate text-[13px] text-zinc-400">{customer.email || "Cliente sem e-mail"}</p>
           </div>
@@ -2292,6 +2293,23 @@ function EmptyState({
   );
 }
 
+function NoCpfToggle({ active, onToggle }: { active: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onPointerDown={() => haptic("tap")}
+      onClick={onToggle}
+      className={`flex h-11 w-full items-center justify-center rounded-xl border text-sm font-semibold transition-colors ${
+        active
+          ? "border-zinc-950 bg-zinc-950 text-white"
+          : "border-dashed border-zinc-200 text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900"
+      }`}
+    >
+      {active ? "Informar CPF" : "Não possuo CPF"}
+    </button>
+  );
+}
+
 function CustomerFlowSheet({
   open,
   onOpenChange,
@@ -2306,6 +2324,7 @@ function CustomerFlowSheet({
     () => ({
       step: "cpf",
       cpf: "",
+      noCpf: false,
       name: "",
       phone: "",
       email: "",
@@ -2322,6 +2341,12 @@ function CustomerFlowSheet({
   function handleCpf(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!state) return;
+    if (draft.noCpf) {
+      setFeedback("");
+      setErrors({});
+      patchDraft({ cpf: "", step: "profile" });
+      return;
+    }
     const cpf = normalizeCpf(String(draft.cpf));
     if (!isValidCpf(cpf)) {
       setErrors({ cpf: "CPF inválido." });
@@ -2345,6 +2370,7 @@ function CustomerFlowSheet({
     event.preventDefault();
     try {
       const result = createOrUpdateCustomer({
+        noCpf: Boolean(draft.noCpf),
         cpf: String(draft.cpf),
         name: String(draft.name),
         phone: String(draft.phone),
@@ -2369,7 +2395,7 @@ function CustomerFlowSheet({
       <SheetContent>
         <SheetHeader>
           <SheetTitle>Cliente</SheetTitle>
-          <SheetDescription>Comece pelo CPF para evitar duplicidade e abrir a ficha correta.</SheetDescription>
+          <SheetDescription>Informe o CPF para localizar o cadastro ou continue sem CPF e busque depois pelo nome.</SheetDescription>
         </SheetHeader>
         <div className="sheet-scroll-area px-5">
           {draft.step === "cpf" ? (
@@ -2379,22 +2405,36 @@ function CustomerFlowSheet({
                   value={formatCpf(String(draft.cpf))}
                   onChange={(event) => {
                     setErrors((current) => ({ ...current, cpf: "" }));
-                    patchDraft({ cpf: normalizeCpf(event.target.value) });
+                    patchDraft({ cpf: normalizeCpf(event.target.value), noCpf: false });
                   }}
                   inputMode="numeric"
-                  autoFocus
+                  autoFocus={!draft.noCpf}
+                  disabled={Boolean(draft.noCpf)}
                   placeholder="000.000.000-00"
-                  className={invalidFieldClass(errors.cpf)}
+                  className={`${draft.noCpf ? "bg-zinc-50 text-zinc-500" : ""} ${invalidFieldClass(errors.cpf)}`}
                 />
               </Field>
+              <NoCpfToggle
+                active={Boolean(draft.noCpf)}
+                onToggle={() => {
+                  setErrors({});
+                  setFeedback("");
+                  patchDraft({ noCpf: !draft.noCpf, cpf: draft.noCpf ? draft.cpf : "" });
+                }}
+              />
               {feedback ? <p className="text-sm font-semibold text-rose-600">{feedback}</p> : null}
               <Button type="submit" className="w-full">
-                Continuar
+                {draft.noCpf ? "Continuar sem CPF" : "Continuar"}
               </Button>
             </form>
           ) : (
             <form onSubmit={handleProfile} className="space-y-4">
               <BackLink label="CPF" onClick={() => patchDraft({ step: "cpf" })} />
+              {draft.noCpf ? (
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                  Cadastro sem CPF — depois encontre este cliente pelo nome ou telefone na lista.
+                </p>
+              ) : null}
               <Field label="Nome completo" error={errors.name}>
                 <Input value={String(draft.name)} onChange={(event) => patchDraft({ name: event.target.value })} autoFocus className={invalidFieldClass(errors.name)} />
               </Field>
@@ -2457,6 +2497,7 @@ function CustomerEditSheet({
   const [cpfEditable, setCpfEditable] = useState(false);
   const [draft, setDraft] = useState({
     cpf: customer.cpf,
+    noCpf: customer.noCpf,
     name: customer.name,
     phone: customer.phone,
     email: customer.email ?? "",
@@ -2472,6 +2513,7 @@ function CustomerEditSheet({
     setCpfEditable(false);
     setDraft({
       cpf: customer.cpf,
+      noCpf: customer.noCpf,
       name: customer.name,
       phone: customer.phone,
       email: customer.email ?? "",
@@ -2488,6 +2530,7 @@ function CustomerEditSheet({
     try {
       createOrUpdateCustomer({
         customerId: customer.id,
+        noCpf: draft.noCpf && !draft.cpf,
         cpf: draft.cpf,
         name: draft.name,
         phone: draft.phone,
@@ -2510,26 +2553,39 @@ function CustomerEditSheet({
       <SheetContent>
         <SheetHeader>
           <SheetTitle>Editar cliente</SheetTitle>
-          <SheetDescription>Altere os dados de cadastro. Toque no lápis do CPF para liberar a edição.</SheetDescription>
+          <SheetDescription>
+            {draft.noCpf
+              ? "Cliente sem CPF. Toque no lápis para informar o documento quando disponível."
+              : "Altere os dados de cadastro. Toque no lápis do CPF para liberar a edição."}
+          </SheetDescription>
         </SheetHeader>
         <div className="sheet-scroll-area px-5">
           <form onSubmit={handleSubmit} className="space-y-4">
             <Field label="CPF" error={errors.cpf}>
               <div className="relative">
                 <Input
-                  value={formatCpf(draft.cpf)}
+                  value={draft.noCpf && !cpfEditable ? "Sem CPF" : formatCpf(draft.cpf)}
                   onChange={(event) => {
                     setErrors((current) => ({ ...current, cpf: "" }));
-                    setDraft((current) => ({ ...current, cpf: normalizeCpf(event.target.value) }));
+                    setDraft((current) => ({ ...current, cpf: normalizeCpf(event.target.value), noCpf: false }));
                   }}
                   inputMode="numeric"
                   disabled={!cpfEditable}
+                  placeholder={draft.noCpf ? "Sem CPF" : "000.000.000-00"}
                   className={`pr-11 ${cpfEditable ? "" : "bg-zinc-50 text-zinc-500"} ${invalidFieldClass(errors.cpf)}`}
                 />
                 <button
                   type="button"
                   onPointerDown={() => haptic("tap")}
-                  onClick={() => setCpfEditable((current) => !current)}
+                  onClick={() => {
+                    setCpfEditable((current) => {
+                      const next = !current;
+                      if (next && draft.noCpf) {
+                        setDraft((value) => ({ ...value, noCpf: false, cpf: "" }));
+                      }
+                      return next;
+                    });
+                  }}
                   className={`absolute right-1 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-lg transition-colors ${
                     cpfEditable ? "text-zinc-950" : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
                   }`}
@@ -2752,6 +2808,7 @@ function createOrderFlowDraft(customerId?: string) {
     step: customerId ? "plate" : "cpf",
     customerId: customerId ?? "",
     cpf: "",
+    noCpf: false,
     name: "",
     phone: "",
     email: "",
@@ -2818,6 +2875,12 @@ function OrderFlowSheet({
 
   function handleCpf(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (draft.noCpf) {
+      setFeedback("");
+      setErrors({});
+      patchDraft({ cpf: "", step: "profile" });
+      return;
+    }
     const cpf = normalizeCpf(String(draft.cpf));
     if (!isValidCpf(cpf)) {
       setErrors({ cpf: "CPF inválido." });
@@ -2841,6 +2904,7 @@ function OrderFlowSheet({
     event.preventDefault();
     try {
       const result = createOrUpdateCustomer({
+        noCpf: Boolean(draft.noCpf),
         cpf: String(draft.cpf),
         name: String(draft.name),
         phone: String(draft.phone),
@@ -3021,17 +3085,26 @@ function OrderFlowSheet({
                   value={formatCpf(String(draft.cpf))}
                   onChange={(event) => {
                     setErrors((current) => ({ ...current, cpf: "" }));
-                    patchDraft({ cpf: normalizeCpf(event.target.value) });
+                    patchDraft({ cpf: normalizeCpf(event.target.value), noCpf: false });
                   }}
                   inputMode="numeric"
-                  autoFocus
+                  autoFocus={!draft.noCpf}
+                  disabled={Boolean(draft.noCpf)}
                   placeholder="000.000.000-00"
-                  className={invalidFieldClass(errors.cpf)}
+                  className={`${draft.noCpf ? "bg-zinc-50 text-zinc-500" : ""} ${invalidFieldClass(errors.cpf)}`}
                 />
               </Field>
+              <NoCpfToggle
+                active={Boolean(draft.noCpf)}
+                onToggle={() => {
+                  setErrors({});
+                  setFeedback("");
+                  patchDraft({ noCpf: !draft.noCpf, cpf: draft.noCpf ? draft.cpf : "" });
+                }}
+              />
               {feedback ? <p className="text-sm font-semibold text-rose-600">{feedback}</p> : null}
               <Button type="submit" className="w-full">
-                Continuar
+                {draft.noCpf ? "Continuar sem CPF" : "Continuar"}
               </Button>
             </form>
           ) : null}
@@ -3039,6 +3112,11 @@ function OrderFlowSheet({
           {!customer && draft.step === "profile" ? (
             <form onSubmit={handleProfile} className="space-y-4">
               <BackLink label="CPF" onClick={() => patchDraft({ step: "cpf" })} />
+              {draft.noCpf ? (
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                  Cadastro sem CPF — encontre depois pelo nome ou telefone na lista de clientes.
+                </p>
+              ) : null}
               <Field label="Nome completo" error={errors.name}>
                 <Input
                   value={String(draft.name)}
@@ -3094,7 +3172,7 @@ function OrderFlowSheet({
             <form onSubmit={handlePlate} className="space-y-4">
               <div className="rounded-xl bg-zinc-50 p-3">
                 <p className="text-sm font-bold">{customer.name}</p>
-                <p className="text-xs text-zinc-500">{formatCpf(customer.cpf)}</p>
+                <p className="text-xs text-zinc-500">{formatCustomerCpf(customer)}</p>
               </div>
               <Field label="Placa" error={errors.plate}>
                 <Input
@@ -3402,7 +3480,7 @@ function FiscalDocumentSheet({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="font-semibold">{customer.name}</p>
-                  <p className="mt-1 text-sm text-zinc-500">{formatCpf(customer.cpf)} - {formatPhone(customer.phone)}</p>
+                  <p className="mt-1 text-sm text-zinc-500">{formatCustomerCpf(customer)} - {formatPhone(customer.phone)}</p>
                 </div>
                 <Badge variant={openOrders.length ? "warning" : "muted"}>{openOrders.length ? "OS aberta" : "última OS"}</Badge>
               </div>
@@ -4402,7 +4480,7 @@ function HistoryView({ onOpenOrder }: { onOpenOrder: (orderId: string) => void }
                       {customer?.name} · {vehicle?.model} {formatPlate(vehicle?.plate ?? "")}
                     </p>
                     <p className="tabular mt-0.5 truncate text-[12px] text-zinc-400">
-                      {formatDate(order.createdAt)} · {formatCpf(customer?.cpf ?? "")}
+                      {formatDate(order.createdAt)} · {customer ? formatCustomerCpf(customer) : "Sem CPF"}
                     </p>
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">

@@ -94,6 +94,7 @@ type StoreContextValue = {
   createOrUpdateCustomer: (
     input: {
       customerId?: string;
+      noCpf: boolean;
       cpf: string;
       name: string;
       phone: string;
@@ -668,23 +669,26 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
 
       return commit(
         (draft, userId) => {
+          const cpfValue = parsed.noCpf ? "" : parsed.cpf;
           const existingById = input.customerId
             ? draft.customers.find((item) => item.id === input.customerId && !item.deletedAt)
             : undefined;
-          const existing = existingById ?? findCustomerByCpf(draft, parsed.cpf);
+          const existing =
+            existingById ?? (parsed.noCpf ? undefined : findCustomerByCpf(draft, parsed.cpf));
           const now = new Date().toISOString();
 
           if (existing) {
-            if (existingById) {
+            if (existingById && !parsed.noCpf && cpfValue) {
               const cpfTaken = draft.customers.some(
-                (item) => item.id !== existing.id && !item.deletedAt && item.cpf === parsed.cpf,
+                (item) => item.id !== existing.id && !item.deletedAt && !item.noCpf && item.cpf === cpfValue,
               );
               if (cpfTaken) throw new Error("Este CPF já pertence a outro cliente.");
             }
 
             const before = cloneState(draft).customers.find((customer) => customer.id === existing.id);
             Object.assign(existing, {
-              cpf: parsed.cpf,
+              cpf: cpfValue,
+              noCpf: parsed.noCpf,
               name: parsed.name,
               phone: parsed.phone,
               email: parsed.noEmail ? "" : parsed.email,
@@ -699,7 +703,8 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
 
           const customer: Customer = {
             id: newId("customer"),
-            cpf: parsed.cpf,
+            cpf: cpfValue,
+            noCpf: parsed.noCpf,
             name: parsed.name,
             phone: parsed.phone,
             email: parsed.noEmail ? "" : parsed.email,

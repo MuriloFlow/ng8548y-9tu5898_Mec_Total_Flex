@@ -53,6 +53,7 @@ export type Employee = {
 export type Customer = {
   id: string;
   cpf: string;
+  noCpf: boolean;
   name: string;
   phone: string;
   email?: string;

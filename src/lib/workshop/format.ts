@@ -33,6 +33,11 @@ export function formatCpf(value: string) {
     .replace(/^(\d{3})\.(\d{3})\.(\d{3})(\d)/, "$1.$2.$3-$4");
 }
 
+export function formatCustomerCpf(customer: { cpf?: string; noCpf?: boolean }) {
+  if (customer.noCpf || !customer.cpf) return "Sem CPF";
+  return formatCpf(customer.cpf);
+}
+
 export function isValidCpf(value: string) {
   const cpf = normalizeCpf(value);
   if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;

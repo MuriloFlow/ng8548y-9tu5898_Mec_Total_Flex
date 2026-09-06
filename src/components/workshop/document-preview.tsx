@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DOCUMENT_TYPE_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL } from "@/lib/workshop/constants";
 import {
+  formatCustomerCpf,
   formatCpf,
   formatCurrency,
   formatDate,
@@ -93,7 +94,7 @@ export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type
   // ─── Customer info — 3 rows as requested ──────────────────────────────────
   // Row 1: Cliente | CPF | Tel | Data de emissão
   pdf.text(`Cliente: ${customer?.name ?? ""}`, 10, 68);
-  pdf.text(`CPF: ${formatCpf(customer?.cpf ?? "")}`, 80, 68);
+  pdf.text(`CPF: ${formatCustomerCpf(customer ?? { cpf: "", noCpf: true })}`, 80, 68);
   pdf.text(`Tel.: ${formatPhone(customer?.phone ?? "")}`, 130, 68);
   pdf.text(`Emissão: ${formatDate(order.createdAt)}`, 10, 75);
 

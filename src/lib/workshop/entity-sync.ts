@@ -88,36 +88,48 @@ export async function syncEntitiesToTables(supabase: SupabaseClient, state: Work
       synced.push("employees");
     }
 
-    const customerRows = state.customers.map((customer) => ({
-      id: customer.id,
-      company_id: cid,
-      cpf: encryptCpf(customer.cpf),
-      cpf_hash: hashCpf(customer.cpf),
-      name: customer.name,
-      phone: customer.phone,
-      email: customer.noEmail ? null : customer.email || null,
-      no_email: customer.noEmail,
-      address: customer.address ?? null,
-      district: customer.district ?? null,
-      notes: customer.notes ?? null,
-      created_at: customer.createdAt,
-      updated_at: customer.updatedAt,
-      deleted_at: customer.deletedAt ?? null,
-    }));
+    const customerRows = state.customers.map((customer) => {
+      const hasCpf = !customer.noCpf && Boolean(customer.cpf);
+      return {
+        id: customer.id,
+        company_id: cid,
+        cpf: hasCpf ? encryptCpf(customer.cpf) : "",
+        cpf_hash: hasCpf ? hashCpf(customer.cpf) : null,
+        no_cpf: customer.noCpf,
+        name: customer.name,
+        phone: customer.phone,
+        email: customer.noEmail ? null : customer.email || null,
+        no_email: customer.noEmail,
+        address: customer.address ?? null,
+        district: customer.district ?? null,
+        notes: customer.notes ?? null,
+        created_at: customer.createdAt,
+        updated_at: customer.updatedAt,
+        deleted_at: customer.deletedAt ?? null,
+      };
+    });
 
     try {
       await upsertRows(supabase, "customers", customerRows);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!isMissingColumnError(message, "cpf_hash")) throw error;
-
-      // Banco criado antes da migracao de CPF: salva sem cpf_hash para nao bloquear.
-      await upsertRows(
-        supabase,
-        "customers",
-        customerRows.map(({ cpf_hash: _ignored, ...row }) => row),
-      );
-      warnings.push("Execute SQL_MIGRATION_cpf_hash.sql no Supabase SQL Editor.");
+      if (isMissingColumnError(message, "cpf_hash")) {
+        await upsertRows(
+          supabase,
+          "customers",
+          customerRows.map(({ cpf_hash: _ignored, ...row }) => row),
+        );
+        warnings.push("Execute SQL_MIGRATION_cpf_hash.sql no Supabase SQL Editor.");
+      } else if (isMissingColumnError(message, "no_cpf")) {
+        await upsertRows(
+          supabase,
+          "customers",
+          customerRows.map(({ no_cpf: _ignored, ...row }) => row),
+        );
+        warnings.push("Execute SQL_COMPLETO.sql (no_cpf) no Supabase SQL Editor.");
+      } else {
+        throw error;
+      }
     }
     synced.push("customers");
 

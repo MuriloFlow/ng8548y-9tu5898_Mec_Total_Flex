@@ -7,7 +7,7 @@ import type {
   Vehicle,
   WorkshopState,
 } from "./types";
-import { normalizeCpf, normalizePhone, normalizePlate } from "./format";
+import { normalizeCpf, normalizePhone, normalizePlate, formatCustomerCpf } from "./format";
 
 export function getCustomer(state: WorkshopState, customerId?: string) {
   return state.customers.find((customer) => customer.id === customerId && !customer.deletedAt);
@@ -82,7 +82,8 @@ export function getVehiclesForCustomer(state: WorkshopState, customerId: string)
 
 export function findCustomerByCpf(state: WorkshopState, cpf: string) {
   const normalized = normalizeCpf(cpf);
-  return state.customers.find((customer) => customer.cpf === normalized && !customer.deletedAt);
+  if (!normalized) return undefined;
+  return state.customers.find((customer) => !customer.noCpf && customer.cpf === normalized && !customer.deletedAt);
 }
 
 export function findVehicleByPlate(state: WorkshopState, plate: string) {
@@ -129,7 +130,7 @@ export function globalSearch(state: WorkshopState, query: string): GlobalSearchR
       return (
         !customer.deletedAt &&
         (name.includes(text) ||
-          customer.cpf.includes(cpf) ||
+          (!customer.noCpf && cpf && customer.cpf.includes(cpf)) ||
           customer.phone.includes(phone) ||
           Boolean(customer.email?.toLowerCase().includes(text)))
       );
@@ -137,7 +138,7 @@ export function globalSearch(state: WorkshopState, query: string): GlobalSearchR
     .map<GlobalSearchResult>((customer) => ({
       type: "customer",
       label: customer.name,
-      detail: `CPF ${customer.cpf} · ${customer.phone}`,
+      detail: `${formatCustomerCpf(customer)} · ${customer.phone}`,
       customer,
     }));
 

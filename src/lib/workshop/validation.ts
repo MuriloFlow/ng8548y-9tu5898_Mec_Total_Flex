@@ -12,7 +12,8 @@ export const cpfSchema = z
 
 export const customerSchema = z
   .object({
-    cpf: cpfSchema,
+    noCpf: z.boolean(),
+    cpf: z.string().transform(normalizeCpf),
     name: z.string().trim().min(3, "Informe o nome completo."),
     phone: z
       .string()
@@ -22,6 +23,15 @@ export const customerSchema = z
     noEmail: z.boolean(),
     address: z.string().trim().optional(),
     district: z.string().trim().optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (!value.noCpf) {
+      if (value.cpf.length !== 11) {
+        ctx.addIssue({ code: "custom", message: "Informe os 11 dígitos do CPF.", path: ["cpf"] });
+      } else if (!isValidCpf(value.cpf)) {
+        ctx.addIssue({ code: "custom", message: "CPF inválido.", path: ["cpf"] });
+      }
+    }
   })
   .refine((value) => value.noEmail || Boolean(value.email), {
     message: "Informe um e-mail ou marque que o cliente não possui e-mail.",
