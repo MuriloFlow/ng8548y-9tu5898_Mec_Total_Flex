@@ -7,7 +7,7 @@ import type {
   Vehicle,
   WorkshopState,
 } from "./types";
-import { normalizeCpf, normalizePhone, normalizePlate, formatCustomerCpf } from "./format";
+import { normalizeCpf, normalizePhone, normalizePlate, formatCustomerCpf, isValidCpf, isLikelyPlate } from "./format";
 
 export function getCustomer(state: WorkshopState, customerId?: string) {
   return state.customers.find((customer) => customer.id === customerId && !customer.deletedAt);
@@ -94,6 +94,59 @@ export function findVehicleByPlate(state: WorkshopState, plate: string) {
 export function findPlateMemoryByPlate(state: WorkshopState, plate: string) {
   const normalized = normalizePlate(plate);
   return (state.plateMemories ?? []).find((memory) => memory.plate === normalized);
+}
+
+function pickCustomerWithLatestOrder(state: WorkshopState, customers: Customer[]) {
+  if (!customers.length) return undefined;
+  if (customers.length === 1) return customers[0];
+
+  return customers.reduce((best, customer) => {
+    const bestOrders = getOrdersForCustomer(state, best.id);
+    const customerOrders = getOrdersForCustomer(state, customer.id);
+    const bestAt = bestOrders[0]?.updatedAt ?? best.updatedAt;
+    const customerAt = customerOrders[0]?.updatedAt ?? customer.updatedAt;
+    return customerAt > bestAt ? customer : best;
+  });
+}
+
+/** Localiza cliente para emissão de nota por CPF, telefone, e-mail ou placa. */
+export function findCustomerForFiscalLookup(state: WorkshopState, query: string) {
+  const trimmed = query.trim();
+  if (!trimmed) return undefined;
+
+  const cpf = normalizeCpf(trimmed);
+  const phone = normalizePhone(trimmed);
+  const plate = normalizePlate(trimmed);
+  const emailQuery = trimmed.toLowerCase();
+
+  if (cpf.length === 11 && isValidCpf(cpf)) {
+    const byCpf = findCustomerByCpf(state, cpf);
+    if (byCpf) return byCpf;
+  }
+
+  if (plate.length === 7 && isLikelyPlate(plate)) {
+    const vehicle = findVehicleByPlate(state, plate);
+    if (vehicle) {
+      const customer = getCustomer(state, vehicle.customerId);
+      if (customer) return customer;
+    }
+  }
+
+  if (phone.length >= 10) {
+    const matches = state.customers.filter((customer) => !customer.deletedAt && customer.phone.includes(phone));
+    const picked = pickCustomerWithLatestOrder(state, matches);
+    if (picked) return picked;
+  }
+
+  if (emailQuery.includes("@")) {
+    const matches = state.customers.filter(
+      (customer) => !customer.deletedAt && Boolean(customer.email?.toLowerCase().includes(emailQuery)),
+    );
+    const picked = pickCustomerWithLatestOrder(state, matches);
+    if (picked) return picked;
+  }
+
+  return undefined;
 }
 
 export function nextOrderNumber(state: WorkshopState) {

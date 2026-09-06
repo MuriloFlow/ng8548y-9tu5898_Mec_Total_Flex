@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import NextImage from "next/image";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -101,6 +101,7 @@ import {
 } from "@/lib/workshop/format";
 import {
   findCustomerByCpf,
+  findCustomerForFiscalLookup,
   findPlateMemoryByPlate,
   findVehicleByPlate,
   globalSearch,
@@ -515,6 +516,7 @@ function LoginScreen() {
 function WorkspaceShell() {
   const { state, currentUser, logout } = useWorkshop();
   const pathname = usePathname();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const view = viewFromPath(pathname);
   const navDirection = useNavDirection(view);
@@ -526,6 +528,10 @@ function WorkspaceShell() {
   const selectedCustomerId = useMemo(() => {
     if (!state || view !== "customers") return undefined;
     const params = new URLSearchParams(search);
+    const id = params.get("id")?.trim();
+    if (id) {
+      return state.customers.find((customer) => customer.id === id && !customer.deletedAt)?.id;
+    }
     const cpf = normalizeCpf(params.get("cpf") ?? "");
     return cpf ? findCustomerByCpf(state, cpf)?.id : undefined;
   }, [search, state, view]);
@@ -545,13 +551,17 @@ function WorkspaceShell() {
       if (value) query.set(key, value);
     });
     const nextUrl = `${viewPath[nextView]}${query.size ? `?${query.toString()}` : ""}`;
-    window.history.pushState(null, "", nextUrl);
+    router.push(nextUrl, { scroll: false });
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "smooth" }));
   }
 
   function openCustomer(customerId: string) {
-    const customer = currentState.customers.find((item) => item.id === customerId);
-    navigateTo("customers", { cpf: customer?.cpf });
+    const customer = currentState.customers.find((item) => item.id === customerId && !item.deletedAt);
+    if (!customer) return;
+    navigateTo("customers", {
+      id: customer.id,
+      cpf: customer.noCpf ? undefined : customer.cpf,
+    });
   }
 
   function openOrder(orderId: string) {
@@ -921,7 +931,7 @@ function HomeView({
     { title: "Nova OS", text: "Criar ordem", icon: FilePlus2, onClick: onNewOrder },
     { title: "Buscar cliente", text: "Encontrar cadastro", icon: UserSearch, onClick: () => onNavigate("customers") },
     { title: "Buscar veículo", text: "Localizar placa", icon: Car, onClick: () => onNavigate("customers") },
-    { title: "Emitir nota", text: "Buscar por CPF", icon: ReceiptText, onClick: onOpenFiscalDocument },
+    { title: "Emitir nota", text: "CPF, tel. ou placa", icon: ReceiptText, onClick: onOpenFiscalDocument },
   ];
   const quickActions = [
     { label: "Agenda", icon: CalendarClock, onClick: () => onNavigate("history") },
@@ -3356,7 +3366,7 @@ function FiscalDocumentSheet({
   onOpenOrder: (orderId: string) => void;
 }) {
   const { state, generateDocument } = useWorkshop();
-  const [cpf, setCpf] = useState("");
+  const [lookupQuery, setLookupQuery] = useState("");
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [feedback, setFeedback] = useState("");
   const logoDataUrl = useLogoPngDataUrl(open);
@@ -3379,25 +3389,25 @@ function FiscalDocumentSheet({
 
   function handleOpenChange(nextOpen: boolean) {
     if (!nextOpen) {
-      setCpf("");
+      setLookupQuery("");
       setSelectedCustomerId("");
       setFeedback("");
     }
     onOpenChange(nextOpen);
   }
 
-  function handleCpfSearch(event: FormEvent<HTMLFormElement>) {
+  function handleLookupSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const normalized = normalizeCpf(cpf);
-    if (!isValidCpf(normalized)) {
-      setFeedback("CPF invalido.");
+    const query = lookupQuery.trim();
+    if (!query) {
+      setFeedback("Informe CPF, telefone, e-mail ou placa.");
       return;
     }
 
-    const found = findCustomerByCpf(currentState, normalized);
+    const found = findCustomerForFiscalLookup(currentState, query);
     if (!found) {
       setSelectedCustomerId("");
-      setFeedback("Nenhum cliente cadastrado com este CPF.");
+      setFeedback("Nenhum cliente encontrado com esses dados.");
       return;
     }
 
@@ -3453,20 +3463,21 @@ function FiscalDocumentSheet({
       <SheetContent className="sm:max-w-2xl">
         <SheetHeader>
           <SheetTitle>Emitir nota fiscal</SheetTitle>
-          <SheetDescription>Busque o CPF; o sistema usa automaticamente a última OS aberta ou, se não houver, a última OS do cliente.</SheetDescription>
+          <SheetDescription>
+            Busque por CPF, telefone, e-mail ou placa. O sistema usa a última OS aberta ou, se não houver, a última OS do cliente.
+          </SheetDescription>
         </SheetHeader>
         <div className="sheet-scroll-area space-y-4 px-5">
-          <form onSubmit={handleCpfSearch} className="space-y-3">
-            <Field label="CPF do cliente">
+          <form onSubmit={handleLookupSearch} className="space-y-3">
+            <Field label="CPF, telefone, e-mail ou placa">
               <Input
-                value={formatCpf(cpf)}
+                value={lookupQuery}
                 onChange={(event) => {
-                  setCpf(normalizeCpf(event.target.value));
+                  setLookupQuery(event.target.value);
                   setFeedback("");
                 }}
-                inputMode="numeric"
                 autoFocus
-                placeholder="000.000.000-00"
+                placeholder="CPF, telefone, e-mail ou placa"
               />
             </Field>
             {feedback ? <p className="text-sm font-semibold text-rose-600">{feedback}</p> : null}
