@@ -21,8 +21,16 @@ export function getEmployeeName(state: WorkshopState, employeeId?: string) {
   return state.employees.find((employee) => employee.id === employeeId)?.name ?? "Não definido";
 }
 
+function normalizeItemDescription(value: string) {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "");
+}
+
 export function isFinalLaborItem(item: OrderItem) {
-  return item.description.trim().toLowerCase() === "mao de obra";
+  return normalizeItemDescription(item.description) === "mao de obra";
 }
 
 export function getOrderItems(state: WorkshopState, orderId: string) {
@@ -33,12 +41,21 @@ export function getOrderPayments(state: WorkshopState, orderId: string) {
   return state.payments.filter((payment) => payment.orderId === orderId && payment.status === "confirmed");
 }
 
+function finalLaborItemTotal(item: OrderItem) {
+  return item.quantity * (item.unitPrice + item.laborPrice) - item.discount;
+}
+
 export function getFinalLaborAmount(state: WorkshopState, orderId: string) {
   const order = state.orders.find((item) => item.id === orderId);
-  if (typeof order?.finalLaborAmount === "number") return Math.max(0, order.finalLaborAmount);
-  return state.orderItems
+  const fromField = Math.max(0, order?.finalLaborAmount ?? 0);
+  const fromItems = state.orderItems
     .filter((item) => item.orderId === orderId && isFinalLaborItem(item))
-    .reduce((total, item) => total + item.laborPrice * item.quantity, 0);
+    .reduce((total, item) => total + finalLaborItemTotal(item), 0);
+  return fromField > 0 ? fromField : fromItems;
+}
+
+export function getOrderDocumentItems(state: WorkshopState, orderId: string) {
+  return state.orderItems.filter((item) => item.orderId === orderId);
 }
 
 export function calculateItemsTotals(items: OrderItem[], payments: Payment[] = [], finalLaborAmount = 0): OrderTotals {

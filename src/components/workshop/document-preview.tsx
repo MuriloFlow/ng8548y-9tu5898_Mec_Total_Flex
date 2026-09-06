@@ -18,8 +18,16 @@ import {
   formatPlate,
   newId,
 } from "@/lib/workshop/format";
-import { useLogoPngDataUrl } from "@/lib/workshop/logo-raster";
-import { getCustomer, getEmployeeName, getOrderItems, getOrderPayments, getOrderTotals, getVehicle } from "@/lib/workshop/selectors";
+import { loadLogoPngDataUrl, useLogoPngDataUrl } from "@/lib/workshop/logo-raster";
+import {
+  getCustomer,
+  getEmployeeName,
+  getOrderDocumentItems,
+  getOrderItems,
+  getOrderPayments,
+  getOrderTotals,
+  getVehicle,
+} from "@/lib/workshop/selectors";
 import { useWorkshop } from "@/lib/workshop/store";
 import type { DocumentType, OrderItem, ServiceOrder, WorkshopState } from "@/lib/workshop/types";
 
@@ -49,10 +57,15 @@ function addRasterImage(
   }
 }
 
+export async function resolveDocumentLogoDataUrl(logoDataUrl?: string) {
+  if (logoDataUrl?.startsWith("data:image/")) return logoDataUrl;
+  return loadLogoPngDataUrl();
+}
+
 export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type: DocumentType, logoDataUrl?: string) {
   const customer = getCustomer(state, order.customerId);
   const vehicle = getVehicle(state, order.vehicleId);
-  const items = getOrderItems(state, order.id);
+  const items = getOrderDocumentItems(state, order.id);
   const payments = getOrderPayments(state, order.id);
   const totals = getOrderTotals(state, order.id);
   const pdf = new jsPDF({ unit: "mm", format: "a4" });
@@ -67,14 +80,11 @@ export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type
   pdf.setLineWidth(0.35);
   pdf.roundedRect(10, 8, 190, 42, 2, 2);
   pdf.setFont("helvetica", "bold");
-  if (addRasterImage(pdf, logoDataUrl, 16, 12, 46, 26)) {
-    pdf.setFontSize(11);
-    pdf.text(state.company.tradeName.toUpperCase(), 18, 45);
-  } else {
-    pdf.setFontSize(18);
-    pdf.text("AUTO MECANICA", 18, 18);
-    pdf.setFontSize(24);
-    pdf.text("TOTAL FLEX", 18, 35);
+  const hasLogo = addRasterImage(pdf, logoDataUrl, 14, 10, 68, 32);
+  if (!hasLogo) {
+    pdf.setFontSize(10);
+    pdf.setFont("helvetica", "normal");
+    pdf.text(state.company.tradeName.toUpperCase(), 14, 24);
   }
   pdf.setFontSize(12);
   pdf.text("MECÂNICA EM GERAL", 125, 18);
@@ -238,8 +248,9 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
     }
   }
 
-  function downloadPdf(mode: "download" | "print" | "share") {
-    const pdf = buildDocumentPdf(currentState, currentOrder, type, logoDataUrl);
+  async function downloadPdf(mode: "download" | "print" | "share") {
+    const logo = await resolveDocumentLogoDataUrl(logoDataUrl);
+    const pdf = buildDocumentPdf(currentState, currentOrder, type, logo);
     const fileName = `${currentOrder.number}-${type}.pdf`;
 
     if (mode === "download") {
@@ -278,11 +289,11 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
           <div className="grid grid-cols-[1fr_auto] gap-3 border-b-2 border-zinc-950 pb-3">
             <div>
               <Image
-                src="/assets/logo.svg"
+                src="/assets/logo.png"
                 alt="Auto Mecânica Total Flex"
-                width={180}
-                height={90}
-                className="h-16 w-36 object-contain"
+                width={220}
+                height={110}
+                className="h-16 w-auto max-w-[220px] object-contain"
               />
             </div>
             <div className="text-right text-xs font-semibold leading-5">

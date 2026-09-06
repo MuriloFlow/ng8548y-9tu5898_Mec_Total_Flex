@@ -71,7 +71,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { buildDocumentPdf, DocumentPreview } from "@/components/workshop/document-preview";
+import { buildDocumentPdf, DocumentPreview, resolveDocumentLogoDataUrl } from "@/components/workshop/document-preview";
 import { BrandMark, BrandLogoInline } from "@/components/workshop/brand-mark";
 import {
   ORDER_STATUS_LABEL,
@@ -111,6 +111,7 @@ import {
   getOrderPayments,
   getOrderTotals,
   getOrdersForCustomer,
+  getOrdersForVehicle,
   getVehicle,
   getVehiclesForCustomer,
 } from "@/lib/workshop/selectors";
@@ -1815,7 +1816,7 @@ function OrderDetail({ order, onBack, onOpenCustomer }: { order: ServiceOrder; o
         <Field label="Observação interna">
           <Textarea value={executionDraft.internalNotes} onChange={(event) => setExecutionDraft((current) => ({ ...current, internalNotes: event.target.value }))} />
         </Field>
-        <SignaturePad order={order} />
+        <OrderSignaturePad orderId={order.id} field="customerSignatureDataUrl" label="Assinatura do cliente" />
         <Button type="button" className="w-full" onClick={handleSaveExecution}>
           <Check /> Salvar execução
         </Button>
@@ -2016,7 +2017,7 @@ function OrderDetail({ order, onBack, onOpenCustomer }: { order: ServiceOrder; o
                 <Field label="Observacao interna">
                   <Textarea value={executionDraft.internalNotes} onChange={(event) => setExecutionDraft((current) => ({ ...current, internalNotes: event.target.value }))} />
                 </Field>
-                <SignaturePad order={order} />
+                <OrderSignaturePad orderId={order.id} field="customerSignatureDataUrl" label="Assinatura do cliente" />
                 <Button type="button" className="w-full" onClick={handleSaveExecution}>
                   <Check /> Salvar execucao
                 </Button>
@@ -2878,10 +2879,42 @@ function OrderFlowSheet({
 
   if (!state) return null;
   const currentState = state;
+  const presetCustomerId = customerId ?? "";
   const customer = currentState.customers.find(
     (item) => item.id === String(draft.customerId) && !item.deletedAt,
   );
+  const customerVehicles = presetCustomerId ? getVehiclesForCustomer(currentState, presetCustomerId) : [];
   const selectedVehicle = currentState.vehicles.find((item) => item.id === String(draft.vehicleId));
+
+  function finishOrderFlow(vehicleId: string) {
+    try {
+      const order = createOrder(
+        String(draft.customerId),
+        vehicleId,
+        {
+          currentMileage: draft.currentMileage === "" ? undefined : Number(draft.currentMileage),
+          fuelLevel: draft.fuelLevel === "" ? undefined : Number(draft.fuelLevel),
+          entryState: String(draft.entryState),
+          priority: String(draft.priority) as ServiceOrder["priority"],
+          mechanicId: String(draft.mechanicId) || undefined,
+          estimatedDeliveryAt: fromDateTimeLocalValue(String(draft.estimatedDeliveryAt)),
+          customerNotes: String(draft.customerNotes),
+          internalNotes: String(draft.internalNotes),
+        },
+        newId("order_op"),
+      );
+      setDraft(createOrderFlowDraft(customerId));
+      setErrors({});
+      onOrderCreated(order.id);
+      onOpenChange(false);
+      toast.success(`${order.number} criada.`);
+      return order;
+    } catch (error) {
+      setErrors(fieldErrors(error));
+      toast.error(errorMessage(error));
+      return null;
+    }
+  }
 
   function handleCpf(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -2957,8 +2990,13 @@ function OrderFlowSheet({
         year: existing.year ? String(existing.year) : "",
         color: existing.color ?? "",
         category: existing.category,
-        step: "order",
+        plate: existing.plate,
       });
+      if (presetCustomerId) {
+        finishOrderFlow(existing.id);
+        return;
+      }
+      patchDraft({ step: "order" });
       toast.success(`${existing.brand} ${existing.model} reconhecido pela placa.`);
       return;
     }
@@ -3000,8 +3038,12 @@ function OrderFlowSheet({
           year: memory.year ? String(memory.year) : "",
           color: memory.color ?? "",
           category: memory.category,
-          step: "order",
         });
+        if (presetCustomerId) {
+          finishOrderFlow(result.vehicle.id);
+          return;
+        }
+        patchDraft({ step: "order" });
         toast.success(`${memory.brand} ${memory.model} reconhecido pela placa.`);
         return;
       } catch (error) {
@@ -3042,8 +3084,13 @@ function OrderFlowSheet({
         },
         lookupForSave,
       );
-      patchDraft({ vehicleId: result.vehicle.id, step: "order" });
+      patchDraft({ vehicleId: result.vehicle.id });
       setErrors({});
+      if (presetCustomerId) {
+        finishOrderFlow(result.vehicle.id);
+        return;
+      }
+      patchDraft({ step: "order" });
       toast.success(result.created ? "Veículo cadastrado." : "Veículo atualizado.");
     } catch (error) {
       setErrors(fieldErrors(error));
@@ -3053,31 +3100,11 @@ function OrderFlowSheet({
 
   function handleOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    try {
-      const order = createOrder(
-        String(draft.customerId),
-        String(draft.vehicleId),
-        {
-          currentMileage: draft.currentMileage === "" ? undefined : Number(draft.currentMileage),
-          fuelLevel: draft.fuelLevel === "" ? undefined : Number(draft.fuelLevel),
-          entryState: String(draft.entryState),
-          priority: String(draft.priority) as ServiceOrder["priority"],
-          mechanicId: String(draft.mechanicId) || undefined,
-          estimatedDeliveryAt: fromDateTimeLocalValue(String(draft.estimatedDeliveryAt)),
-          customerNotes: String(draft.customerNotes),
-          internalNotes: String(draft.internalNotes),
-        },
-        String(draft.operationKey),
-      );
-      setDraft(createOrderFlowDraft(customerId));
-      setErrors({});
-      onOrderCreated(order.id);
-      onOpenChange(false);
-      toast.success(`${order.number} criada.`);
-    } catch (error) {
-      setErrors(fieldErrors(error));
-      toast.error(errorMessage(error));
+    if (!draft.vehicleId) {
+      toast.error("Selecione ou cadastre um veículo antes de criar a OS.");
+      return;
     }
+    finishOrderFlow(String(draft.vehicleId));
   }
 
   return (
@@ -3184,6 +3211,30 @@ function OrderFlowSheet({
                 <p className="text-sm font-bold">{customer.name}</p>
                 <p className="text-xs text-zinc-500">{formatCustomerCpf(customer)}</p>
               </div>
+
+              {customerVehicles.length ? (
+                <div className="space-y-2">
+                  <Label>Veículo cadastrado</Label>
+                  <div className="space-y-2">
+                    {customerVehicles.map((vehicle) => (
+                      <Pressable
+                        key={vehicle.id}
+                        scale={0.99}
+                        onClick={() => finishOrderFlow(vehicle.id)}
+                        className="w-full rounded-xl border border-zinc-200 bg-white p-3 text-left transition-colors hover:border-zinc-950 hover:bg-zinc-50"
+                      >
+                        <p className="text-base font-semibold tracking-wide text-zinc-950">{formatPlate(vehicle.plate)}</p>
+                        <p className="mt-0.5 text-xs text-zinc-500">
+                          {[vehicle.brand, vehicle.model].filter(Boolean).join(" ") || "Veículo sem identificação"}
+                        </p>
+                        <p className="mt-1 text-xs font-semibold text-zinc-600">Abrir nova OS deste carro</p>
+                      </Pressable>
+                    ))}
+                  </div>
+                  <p className="text-center text-xs font-semibold uppercase tracking-wide text-zinc-400">ou cadastre nova placa</p>
+                </div>
+              ) : null}
+
               <Field label="Placa" error={errors.plate}>
                 <Input
                   value={formatPlate(String(draft.plate))}
@@ -3236,7 +3287,10 @@ function OrderFlowSheet({
 
           {customer && draft.step === "order" ? (
             <form onSubmit={handleOrder} className="space-y-4">
-              <BackLink label="Veículo" onClick={() => patchDraft({ step: "vehicle" })} />
+              <BackLink
+                label={knownVehicle ? "Placa" : "Veículo"}
+                onClick={() => patchDraft({ step: knownVehicle ? "plate" : "vehicle" })}
+              />
               {selectedVehicle ? <VehicleCard vehicle={selectedVehicle} /> : null}
               <Field label="Quilometragem atual" error={errors.currentMileage}>
                 <Input
@@ -3368,6 +3422,7 @@ function FiscalDocumentSheet({
   const { state, generateDocument } = useWorkshop();
   const [lookupQuery, setLookupQuery] = useState("");
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
+  const [selectedOrderId, setSelectedOrderId] = useState("");
   const [feedback, setFeedback] = useState("");
   const logoDataUrl = useLogoPngDataUrl(open);
   const generatedFiscalDocs = useRef<Set<string>>(new Set());
@@ -3378,7 +3433,10 @@ function FiscalDocumentSheet({
   const customer = selectedCustomerId ? getCustomer(currentState, selectedCustomerId) : undefined;
   const customerOrders = customer ? getOrdersForCustomer(currentState, customer.id).filter((order) => order.status !== "cancelled") : [];
   const openOrders = customerOrders.filter((order) => !["finished", "delivered", "cancelled"].includes(order.status));
-  const selectedOrder = openOrders[0] ?? customerOrders[0];
+  const selectedOrder =
+    (selectedOrderId ? customerOrders.find((order) => order.id === selectedOrderId) : undefined) ??
+    openOrders[0] ??
+    customerOrders[0];
   const selectedVehicle = selectedOrder ? getVehicle(currentState, selectedOrder.vehicleId) : undefined;
   const selectedTotals = selectedOrder ? getOrderTotals(currentState, selectedOrder.id) : undefined;
   const latestFiscalDocument = selectedOrder
@@ -3391,9 +3449,27 @@ function FiscalDocumentSheet({
     if (!nextOpen) {
       setLookupQuery("");
       setSelectedCustomerId("");
+      setSelectedOrderId("");
       setFeedback("");
     }
     onOpenChange(nextOpen);
+  }
+
+  function pickDefaultOrderId(customerId: string, query: string) {
+    const orders = getOrdersForCustomer(currentState, customerId).filter((order) => order.status !== "cancelled");
+    if (!orders.length) return "";
+
+    const plate = normalizePlate(query);
+    if (plate.length === 7 && isLikelyPlate(plate)) {
+      const vehicle = findVehicleByPlate(currentState, plate);
+      const orderForPlate = vehicle
+        ? getOrdersForVehicle(currentState, vehicle.id).find((order) => order.status !== "cancelled")
+        : undefined;
+      if (orderForPlate) return orderForPlate.id;
+    }
+
+    const open = orders.filter((order) => !["finished", "delivered", "cancelled"].includes(order.status));
+    return open[0]?.id ?? orders[0]?.id ?? "";
   }
 
   function handleLookupSearch(event: FormEvent<HTMLFormElement>) {
@@ -3407,11 +3483,13 @@ function FiscalDocumentSheet({
     const found = findCustomerForFiscalLookup(currentState, query);
     if (!found) {
       setSelectedCustomerId("");
+      setSelectedOrderId("");
       setFeedback("Nenhum cliente encontrado com esses dados.");
       return;
     }
 
     setSelectedCustomerId(found.id);
+    setSelectedOrderId(pickDefaultOrderId(found.id, query));
     setFeedback("");
   }
 
@@ -3422,7 +3500,7 @@ function FiscalDocumentSheet({
     generatedFiscalDocs.current.add(selectedOrder.id);
   }
 
-  function handlePdf(mode: "download" | "print" | "share") {
+  async function handlePdf(mode: "download" | "print" | "share") {
     if (!selectedOrder) {
       toast.error("Nenhuma OS encontrada para emitir.");
       return;
@@ -3430,7 +3508,8 @@ function FiscalDocumentSheet({
 
     try {
       ensureFiscalDocument();
-      const pdf = buildDocumentPdf(currentState, selectedOrder, "fiscal_receipt", logoDataUrl);
+      const logo = await resolveDocumentLogoDataUrl(logoDataUrl);
+      const pdf = buildDocumentPdf(currentState, selectedOrder, "fiscal_receipt", logo);
       const fileName = `${selectedOrder.number}-nota-fiscal.pdf`;
 
       if (mode === "download") {
@@ -3464,7 +3543,7 @@ function FiscalDocumentSheet({
         <SheetHeader>
           <SheetTitle>Emitir nota fiscal</SheetTitle>
           <SheetDescription>
-            Busque por CPF, telefone, e-mail ou placa. O sistema usa a última OS aberta ou, se não houver, a última OS do cliente.
+            Busque por CPF, telefone, e-mail ou placa. Se o cliente tiver mais de uma OS, escolha o carro pela placa.
           </SheetDescription>
         </SheetHeader>
         <div className="sheet-scroll-area space-y-4 px-5">
@@ -3493,8 +3572,47 @@ function FiscalDocumentSheet({
                   <p className="font-semibold">{customer.name}</p>
                   <p className="mt-1 text-sm text-zinc-500">{formatCustomerCpf(customer)} - {formatPhone(customer.phone)}</p>
                 </div>
-                <Badge variant={openOrders.length ? "warning" : "muted"}>{openOrders.length ? "OS aberta" : "última OS"}</Badge>
+                <Badge variant={openOrders.length ? "warning" : "muted"}>
+                  {customerOrders.length > 1 ? `${customerOrders.length} OS` : openOrders.length ? "OS aberta" : "1 OS"}
+                </Badge>
               </div>
+
+              {customerOrders.length > 1 ? (
+                <div className="space-y-2">
+                  <Label>Qual carro?</Label>
+                  <div className="space-y-2">
+                    {customerOrders.map((order) => {
+                      const vehicle = getVehicle(currentState, order.vehicleId);
+                      const isSelected = order.id === (selectedOrderId || selectedOrder?.id);
+                      return (
+                        <Pressable
+                          key={order.id}
+                          scale={0.99}
+                          onClick={() => setSelectedOrderId(order.id)}
+                          className={`w-full rounded-xl border p-3 text-left transition-colors ${
+                            isSelected ? "border-zinc-950 bg-zinc-50 shadow-sm" : "border-zinc-200 bg-white"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-base font-semibold tracking-wide text-zinc-950">
+                                {formatPlate(vehicle?.plate ?? "—")}
+                              </p>
+                              <p className="mt-0.5 truncate text-xs text-zinc-500">
+                                {[vehicle?.brand, vehicle?.model].filter(Boolean).join(" ") || "Veículo não informado"}
+                              </p>
+                              <p className="mt-1 text-xs font-semibold text-zinc-600">{order.number}</p>
+                            </div>
+                            <Badge variant={order.status === "finished" || order.status === "delivered" ? "success" : "info"}>
+                              {ORDER_STATUS_LABEL[order.status]}
+                            </Badge>
+                          </div>
+                        </Pressable>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
 
               {selectedOrder && selectedTotals ? (
                 <div className="rounded-xl bg-zinc-50 p-3">
@@ -3569,7 +3687,6 @@ function FinalizeServicePanel({ orderId, onBack }: { orderId: string; onBack: ()
   const [laborAmount, setLaborAmount] = useState(currentFinalLabor);
   const [laborAmountInput, setLaborAmountInput] = useState(currentFinalLabor.toFixed(2).replace(".", ","));
   const [userChangedAmount, setUserChangedAmount] = useState(false);
-  const [signature, setSignature] = useState("");
   const [document, setDocument] = useState<DocumentRecord | null>(null);
   const logoDataUrl = useLogoPngDataUrl();
   const [showReFinalize, setShowReFinalize] = useState(false);
@@ -3613,7 +3730,7 @@ function FinalizeServicePanel({ orderId, onBack }: { orderId: string; onBack: ()
         {
           finalAmount: documentTotal,
           laborAmount,
-          mechanicSignatureDataUrl: signature || undefined,
+          mechanicSignatureDataUrl: currentOrder.mechanicSignatureDataUrl,
           userChangedAmount,
         },
         newId("document_op"),
@@ -3625,9 +3742,10 @@ function FinalizeServicePanel({ orderId, onBack }: { orderId: string; onBack: ()
     }
   }
 
-  function handlePdf(mode: "download" | "print" | "share") {
+  async function handlePdf(mode: "download" | "print" | "share") {
     const pdfOrder = currentState.orders.find((item) => item.id === orderId) ?? currentOrder;
-    const pdf = buildDocumentPdf(currentState, pdfOrder, "service_order", logoDataUrl);
+    const logo = await resolveDocumentLogoDataUrl(logoDataUrl);
+    const pdf = buildDocumentPdf(currentState, pdfOrder, "service_order", logo);
     const fileName = `${pdfOrder.number}-final.pdf`;
 
     if (mode === "download") {
@@ -3901,7 +4019,11 @@ function FinalizeServicePanel({ orderId, onBack }: { orderId: string; onBack: ()
             )}
           </div>
 
-          <MechanicSignatureCapture value={signature} onChange={setSignature} />
+          <OrderSignaturePad
+            orderId={currentOrder.id}
+            field="mechanicSignatureDataUrl"
+            label="Assinatura do mecânico (opcional)"
+          />
 
           <Button type="button" className="w-full" onClick={finish}>
             <Check /> {showReFinalize ? "Gerar nova versão do documento" : "Confirmar e gerar documento"}
@@ -3933,25 +4055,54 @@ function FinalizeServicePanel({ orderId, onBack }: { orderId: string; onBack: ()
   );
 }
 
-function MechanicSignatureCapture({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function OrderSignaturePad({
+  orderId,
+  field,
+  label,
+}: {
+  orderId: string;
+  field: "customerSignatureDataUrl" | "mechanicSignatureDataUrl";
+  label: string;
+}) {
+  const { state, updateOrder } = useWorkshop();
+  const order = state?.orders.find((item) => item.id === orderId);
+  const dataUrl = order?.[field];
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
+  const lastSavedRef = useRef<string | undefined>(undefined);
+  const persistTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
-    if (!canvas || !context) return;
+  const paintBackground = useCallback((context: CanvasRenderingContext2D, canvas: HTMLCanvasElement) => {
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.strokeStyle = "#18181b";
     context.lineWidth = 2.2;
     context.lineCap = "round";
-    if (value) {
+  }, []);
+
+  const loadIntoCanvas = useCallback(
+    (source?: string) => {
+      const canvas = canvasRef.current;
+      const context = canvas?.getContext("2d");
+      if (!canvas || !context) return;
+      paintBackground(context, canvas);
+      if (!source) return;
       const image = new Image();
-      image.onload = () => context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      image.src = value;
-    }
-  }, [value]);
+      image.onload = () => {
+        paintBackground(context, canvas);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      };
+      image.src = source;
+    },
+    [paintBackground],
+  );
+
+  useEffect(() => {
+    if (drawingRef.current) return;
+    if (dataUrl === lastSavedRef.current) return;
+    lastSavedRef.current = dataUrl;
+    loadIntoCanvas(dataUrl);
+  }, [dataUrl, loadIntoCanvas]);
 
   function point(event: ReactPointerEvent<HTMLCanvasElement>) {
     const canvas = canvasRef.current;
@@ -3963,11 +4114,32 @@ function MechanicSignatureCapture({ value, onChange }: { value: string; onChange
     };
   }
 
+  function persistNow() {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const next = canvas.toDataURL("image/png");
+    lastSavedRef.current = next || undefined;
+    try {
+      updateOrder(orderId, { [field]: next || undefined });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
+  function schedulePersist() {
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => {
+      persistTimerRef.current = null;
+      if (drawingRef.current) persistNow();
+    }, 200);
+  }
+
   function start(event: ReactPointerEvent<HTMLCanvasElement>) {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context) return;
     drawingRef.current = true;
+    canvas.setPointerCapture(event.pointerId);
     const position = point(event);
     context.beginPath();
     context.moveTo(position.x, position.y);
@@ -3980,26 +4152,36 @@ function MechanicSignatureCapture({ value, onChange }: { value: string; onChange
     const position = point(event);
     context.lineTo(position.x, position.y);
     context.stroke();
+    schedulePersist();
   }
 
-  function stop() {
+  function stop(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (!drawingRef.current) return;
     drawingRef.current = false;
     const canvas = canvasRef.current;
-    if (canvas) onChange(canvas.toDataURL("image/png"));
+    if (canvas?.hasPointerCapture(event.pointerId)) {
+      canvas.releasePointerCapture(event.pointerId);
+    }
+    if (persistTimerRef.current) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    persistNow();
   }
 
   function clear() {
-    const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
-    if (!canvas || !context) return;
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    onChange("");
+    loadIntoCanvas(undefined);
+    lastSavedRef.current = undefined;
+    try {
+      updateOrder(orderId, { [field]: undefined });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
   }
 
   return (
     <div className="space-y-2">
-      <Label>Assinatura do mecânico (opcional)</Label>
+      <Label>{label}</Label>
       <canvas
         ref={canvasRef}
         width={680}
@@ -4008,6 +4190,7 @@ function MechanicSignatureCapture({ value, onChange }: { value: string; onChange
         onPointerDown={start}
         onPointerMove={move}
         onPointerUp={stop}
+        onPointerCancel={stop}
         onPointerLeave={stop}
       />
       <Button type="button" variant="outline" className="w-full" onClick={clear}>
@@ -4742,110 +4925,6 @@ function InfoRow({ label, value }: { label: string; value: string }) {
     <div className="flex items-center justify-between rounded-xl bg-zinc-50 px-3 py-2">
       <span className="text-sm text-zinc-500">{label}</span>
       <strong className="text-sm">{value}</strong>
-    </div>
-  );
-}
-
-function SignaturePad({ order }: { order: ServiceOrder }) {
-  const { updateOrder } = useWorkshop();
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const drawingRef = useRef(false);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.strokeStyle = "#18181b";
-    context.lineWidth = 2.2;
-    context.lineCap = "round";
-    if (order.customerSignatureDataUrl) {
-      const image = new Image();
-      image.onload = () => context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      image.src = order.customerSignatureDataUrl;
-    }
-  }, [order.customerSignatureDataUrl]);
-
-  function point(event: ReactPointerEvent<HTMLCanvasElement>) {
-    const canvas = canvasRef.current;
-    if (!canvas) return { x: 0, y: 0 };
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((event.clientX - rect.left) / rect.width) * canvas.width,
-      y: ((event.clientY - rect.top) / rect.height) * canvas.height,
-    };
-  }
-
-  function start(event: ReactPointerEvent<HTMLCanvasElement>) {
-    const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
-    if (!canvas || !context) return;
-    drawingRef.current = true;
-    const position = point(event);
-    context.beginPath();
-    context.moveTo(position.x, position.y);
-  }
-
-  function move(event: ReactPointerEvent<HTMLCanvasElement>) {
-    if (!drawingRef.current) return;
-    const context = canvasRef.current?.getContext("2d");
-    if (!context) return;
-    const position = point(event);
-    context.lineTo(position.x, position.y);
-    context.stroke();
-  }
-
-  function stop() {
-    drawingRef.current = false;
-  }
-
-  function save() {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    try {
-      updateOrder(order.id, { customerSignatureDataUrl: canvas.toDataURL("image/png") });
-      toast.success("Assinatura salva.");
-    } catch (error) {
-      toast.error(errorMessage(error));
-    }
-  }
-
-  function clear() {
-    const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
-    if (!canvas || !context) return;
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    try {
-      updateOrder(order.id, { customerSignatureDataUrl: undefined });
-    } catch {
-      return;
-    }
-  }
-
-  return (
-    <div className="space-y-2">
-      <Label>Assinatura do cliente</Label>
-      <canvas
-        ref={canvasRef}
-        width={680}
-        height={220}
-        className="h-32 w-full touch-none rounded-xl border border-dashed border-zinc-300 bg-white"
-        onPointerDown={start}
-        onPointerMove={move}
-        onPointerUp={stop}
-        onPointerLeave={stop}
-      />
-      <div className="grid grid-cols-2 gap-2">
-        <Button type="button" variant="outline" onClick={clear}>
-          Limpar
-        </Button>
-        <Button type="button" variant="secondary" onClick={save}>
-          Salvar assinatura
-        </Button>
-      </div>
     </div>
   );
 }

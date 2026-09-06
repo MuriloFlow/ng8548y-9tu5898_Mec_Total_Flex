@@ -2,67 +2,97 @@
 
 import { useEffect, useState } from "react";
 
-const LOGO_SRC = "/assets/logo.svg";
+const LOGO_PNG_SRC = "/assets/logo.png";
+const LOGO_SVG_SRC = "/assets/logo.svg";
 const RASTER_WIDTH = 460;
 const RASTER_HEIGHT = 260;
 
 let cachedPng: string | null = null;
 let pendingPng: Promise<string> | null = null;
 
-/**
- * jsPDF only accepts raster data (PNG/JPEG), so the SVG brand asset has to be
- * painted onto a canvas before it can be embedded in a document.
- */
-export function loadLogoPngDataUrl(): Promise<string> {
-  if (cachedPng) return Promise.resolve(cachedPng);
-  if (pendingPng) return pendingPng;
+function rasterizeImage(image: HTMLImageElement, withWhiteBackground: boolean) {
+  const canvas = document.createElement("canvas");
+  canvas.width = withWhiteBackground ? RASTER_WIDTH : image.width || RASTER_WIDTH;
+  canvas.height = withWhiteBackground ? RASTER_HEIGHT : image.height || RASTER_HEIGHT;
 
-  pendingPng = new Promise<string>((resolve) => {
+  const context = canvas.getContext("2d");
+  if (!context) return "";
+
+  if (withWhiteBackground) {
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
+    const drawWidth = image.width * scale;
+    const drawHeight = image.height * scale;
+    context.drawImage(
+      image,
+      (canvas.width - drawWidth) / 2,
+      (canvas.height - drawHeight) / 2,
+      drawWidth,
+      drawHeight,
+    );
+  } else {
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  }
+
+  return canvas.toDataURL("image/png");
+}
+
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
     if (typeof window === "undefined") {
-      resolve("");
+      resolve(null);
       return;
     }
 
     const image = new window.Image();
     image.crossOrigin = "anonymous";
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = src;
+  });
+}
 
-    image.onload = () => {
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = RASTER_WIDTH;
-        canvas.height = RASTER_HEIGHT;
+async function fetchAssetDataUrl(src: string) {
+  if (typeof window === "undefined") return "";
+  try {
+    const response = await fetch(src, { cache: "force-cache" });
+    if (!response.ok) return "";
+    const blob = await response.blob();
+    return await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return "";
+  }
+}
 
-        const context = canvas.getContext("2d");
-        if (!context) {
-          resolve("");
-          return;
-        }
+/** Carrega logo PNG oficial; se ausente, rasteriza o SVG legado. */
+export function loadLogoPngDataUrl(): Promise<string> {
+  if (cachedPng) return Promise.resolve(cachedPng);
+  if (pendingPng) return pendingPng;
 
-        context.fillStyle = "#ffffff";
-        context.fillRect(0, 0, canvas.width, canvas.height);
+  pendingPng = (async () => {
+    const pngDataUrl = await fetchAssetDataUrl(LOGO_PNG_SRC);
+    if (pngDataUrl.startsWith("data:image/")) {
+      cachedPng = pngDataUrl;
+      return pngDataUrl;
+    }
 
-        const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
-        const drawWidth = image.width * scale;
-        const drawHeight = image.height * scale;
-        context.drawImage(
-          image,
-          (canvas.width - drawWidth) / 2,
-          (canvas.height - drawHeight) / 2,
-          drawWidth,
-          drawHeight,
-        );
-
-        const dataUrl = canvas.toDataURL("image/png");
+    const svgImage = await loadImage(LOGO_SVG_SRC);
+    if (svgImage) {
+      const dataUrl = rasterizeImage(svgImage, true);
+      if (dataUrl) {
         cachedPng = dataUrl;
-        resolve(dataUrl);
-      } catch {
-        resolve("");
+        return dataUrl;
       }
-    };
+    }
 
-    image.onerror = () => resolve("");
-    image.src = LOGO_SRC;
-  }).finally(() => {
+    return "";
+  })().finally(() => {
     pendingPng = null;
   });
 
