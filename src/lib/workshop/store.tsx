@@ -55,6 +55,7 @@ import {
 } from "./validation";
 
 const LEGACY_STORAGE_KEY = "total-flex-workshop-state-v2";
+const SESSION_BACKUP_KEY = "total-flex-session-backup-v1";
 const AUTH_KEY = "total-flex-auth-user-v1";
 
 type SyncStatus = "idle" | "syncing" | "synced" | "error" | "table_missing";
@@ -85,6 +86,8 @@ type StoreContextValue = {
   syncStatus: SyncStatus;
   syncError: string;
   retryConnection: () => Promise<void>;
+  loadSessionBackup: () => boolean;
+  hasSessionBackup: () => boolean;
   currentUser: WorkshopState["users"][number] | null;
   login: (username: string, password: string) => Promise<boolean>;
   logout: () => void;
@@ -119,6 +122,7 @@ type StoreContextValue = {
     },
     lookup?: VehicleLookupResult,
   ) => { vehicle: Vehicle; created: boolean };
+  deleteVehicle: (vehicleId: string) => void;
   createOrder: (
     customerId: string,
     vehicleId: string,
@@ -181,6 +185,35 @@ function clearLegacyLocalState() {
   } catch {
     return;
   }
+}
+
+function saveSessionBackup(state: WorkshopState) {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(
+      SESSION_BACKUP_KEY,
+      JSON.stringify({ savedAt: new Date().toISOString(), state }),
+    );
+  } catch {
+    // quota or private mode
+  }
+}
+
+function readSessionBackup(): WorkshopState | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { state?: WorkshopState };
+    if (!parsed.state?.updatedAt) return null;
+    return normalizeWorkshopState(parsed.state);
+  } catch {
+    return null;
+  }
+}
+
+function hasStoredSessionBackup() {
+  return Boolean(readSessionBackup());
 }
 
 function emitStoreChange() {
@@ -328,8 +361,17 @@ function wait(ms: number) {
 }
 
 async function fetchRemoteStateOnce(): Promise<{ ok: true; state: WorkshopState } | { ok: false; reason: SyncStatus; detail: string }> {
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer =
+    typeof window !== "undefined" && controller
+      ? window.setTimeout(() => controller.abort(), 12_000)
+      : null;
+
   try {
-    const response = await fetch("/api/workshop/sync", { cache: "no-store" });
+    const response = await fetch("/api/workshop/sync", {
+      cache: "no-store",
+      signal: controller?.signal,
+    });
     const body = (await response.json().catch(() => ({}))) as {
       ok?: boolean;
       state?: WorkshopState | null;
@@ -354,14 +396,16 @@ async function fetchRemoteStateOnce(): Promise<{ ok: true; state: WorkshopState 
       reason: "error",
       detail: err instanceof Error ? err.message : "Falha de rede ao conectar ao servidor.",
     };
+  } finally {
+    if (timer) window.clearTimeout(timer);
   }
 }
 
 async function loadStateFromSupabaseUntilReady(isActive: () => boolean = () => true) {
   if (getClientSnapshot().ready && getClientSnapshot().state) return;
 
-  const maxAttempts = 5;
-  const retryDelays = [400, 800, 1500, 2500, 4000];
+  const maxAttempts = 4;
+  const retryDelays = [300, 700, 1400, 2200];
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     if (!isActive()) return;
@@ -373,6 +417,7 @@ async function loadStateFromSupabaseUntilReady(isActive: () => boolean = () => t
 
     if (result.ok) {
       lastSyncError = "";
+      saveSessionBackup(result.state);
       setWorkshopSnapshot({
         ...snapshot,
         state: result.state,
@@ -393,7 +438,21 @@ async function loadStateFromSupabaseUntilReady(isActive: () => boolean = () => t
       syncError: result.detail,
     });
 
-    if (isLastAttempt || !isActive()) return;
+    if (isLastAttempt || !isActive()) {
+      const backup = readSessionBackup();
+      if (backup && isActive()) {
+        setWorkshopSnapshot({
+          ...getClientSnapshot(),
+          state: backup,
+          ready: true,
+          syncStatus: "error",
+          syncError:
+            lastSyncError ||
+            "Sem conexão com o servidor. Exibindo a última sessão salva neste aparelho.",
+        });
+      }
+      return;
+    }
 
     await wait(retryDelays[attempt - 1] ?? 2000);
   }
@@ -401,6 +460,7 @@ async function loadStateFromSupabaseUntilReady(isActive: () => boolean = () => t
 
 function setWorkshopState(nextState: WorkshopState, options?: { syncImmediately?: boolean }) {
   const current = getClientSnapshot();
+  saveSessionBackup(nextState);
   setWorkshopSnapshot({ ...current, state: nextState, ready: true });
   scheduleSync(nextState, options?.syncImmediately ?? false);
 }
@@ -522,6 +582,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     const result = await fetchRemoteStateOnce();
     if (result.ok) {
       lastSyncError = "";
+      saveSessionBackup(result.state);
       setWorkshopSnapshot({
         ...getClientSnapshot(),
         state: result.state,
@@ -533,6 +594,18 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       return;
     }
     lastSyncError = result.detail;
+    const backup = readSessionBackup();
+    if (backup) {
+      setWorkshopSnapshot({
+        ...getClientSnapshot(),
+        state: backup,
+        ready: true,
+        syncStatus: "error",
+        syncError: result.detail,
+      });
+      toast.warning("Servidor indisponível. Abrindo última sessão salva neste aparelho.");
+      return;
+    }
     setWorkshopSnapshot({
       ...getClientSnapshot(),
       state: null,
@@ -542,6 +615,25 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
     });
     toast.error(result.detail.slice(0, 140));
   }, []);
+
+  const loadSessionBackup = useCallback(() => {
+    const backup = readSessionBackup();
+    if (!backup) {
+      toast.error("Nenhuma sessão salva neste aparelho.");
+      return false;
+    }
+    setWorkshopSnapshot({
+      ...getClientSnapshot(),
+      state: backup,
+      ready: true,
+      syncStatus: "error",
+      syncError: "Modo offline — última sessão salva neste aparelho.",
+    });
+    toast.warning("Abrindo última sessão salva. Sincronize quando a conexão voltar.");
+    return true;
+  }, []);
+
+  const hasSessionBackup = useCallback(() => hasStoredSessionBackup(), []);
 
   // ─────────────────────────────────────────────────────────────
   // Manual force sync
@@ -891,6 +983,48 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         });
         return { vehicle, created: true };
       }, { syncImmediately: true });
+    },
+    [commit, currentUser],
+  );
+
+  const deleteVehicle: StoreContextValue["deleteVehicle"] = useCallback(
+    (vehicleId) => {
+      ensurePermission(currentUser, "vehicles:write");
+      commit(
+        (draft, userId) => {
+          const vehicle = draft.vehicles.find((item) => item.id === vehicleId && !item.deletedAt);
+          if (!vehicle) throw new Error("Veículo não encontrado.");
+          const before = { ...vehicle };
+          const now = new Date().toISOString();
+
+          upsertPlateMemory(draft, {
+            plate: vehicle.plate,
+            brand: vehicle.brand,
+            model: vehicle.model,
+            version: vehicle.version,
+            year: vehicle.year,
+            color: vehicle.color,
+            category: vehicle.category,
+            lookupStatus: vehicle.lookupStatus,
+            lookupProvider: vehicle.lookupProvider,
+            imageUrl: vehicle.imageUrl,
+          });
+
+          vehicle.deletedAt = now;
+          vehicle.updatedAt = now;
+
+          draft.orders.forEach((order) => {
+            if (order.vehicleId === vehicleId && !order.deletedAt) {
+              order.deletedAt = now;
+              order.updatedAt = now;
+              order.version += 1;
+            }
+          });
+
+          pushAudit(draft, userId, "vehicle", vehicle.id, "cancelled", `Veículo ${vehicle.plate} excluído.`, before, vehicle);
+        },
+        { syncImmediately: true },
+      );
     },
     [commit, currentUser],
   );
@@ -1414,6 +1548,8 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       syncStatus,
       syncError,
       retryConnection,
+      loadSessionBackup,
+      hasSessionBackup,
       currentUser,
       login,
       logout,
@@ -1424,6 +1560,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       createOrUpdateVehicle,
       createOrder,
       deleteCustomer,
+      deleteVehicle,
       deleteOrder,
       updateOrder,
       advanceOrderStatus,
@@ -1456,6 +1593,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       createQuoteRevision,
       currentUser,
       deleteCustomer,
+      deleteVehicle,
       deleteOrder,
       finishService,
       generateDocument,
@@ -1466,6 +1604,8 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
       removeOrderItem,
       removePhoto,
       forceSync,
+      hasSessionBackup,
+      loadSessionBackup,
       resetDemoData,
       retryConnection,
       state,

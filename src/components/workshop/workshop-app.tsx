@@ -308,7 +308,8 @@ export function WorkshopApp() {
   );
 }
 function WorkshopRuntime() {
-  const { ready, currentUser, state, syncStatus, syncError, retryConnection } = useWorkshop();
+  const { ready, currentUser, state, syncStatus, syncError, retryConnection, loadSessionBackup, hasSessionBackup } =
+    useWorkshop();
 
   // Register service worker on mount
   useEffect(() => {
@@ -335,20 +336,46 @@ function WorkshopRuntime() {
   }, [currentUser, state]);
 
   if (!ready) {
-    return <DatabaseSkeleton status={syncStatus} error={syncError} onRetry={retryConnection} />;
+    return (
+      <DatabaseSkeleton
+        status={syncStatus}
+        error={syncError}
+        onRetry={retryConnection}
+        onContinueOffline={loadSessionBackup}
+        canContinueOffline={hasSessionBackup()}
+      />
+    );
   }
 
-  return currentUser ? <WorkspaceShell /> : <LoginScreen />;
+  return currentUser ? (
+    <>
+      {syncStatus === "error" && syncError ? (
+        <div className="sticky top-0 z-50 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-semibold text-amber-900">
+          {syncError}{" "}
+          <button type="button" className="underline" onClick={() => void retryConnection()}>
+            Tentar sincronizar
+          </button>
+        </div>
+      ) : null}
+      <WorkspaceShell />
+    </>
+  ) : (
+    <LoginScreen />
+  );
 }
 
 function DatabaseSkeleton({
   status,
   error,
   onRetry,
+  onContinueOffline,
+  canContinueOffline,
 }: {
   status: string;
   error?: string;
   onRetry: () => Promise<void>;
+  onContinueOffline?: () => void;
+  canContinueOffline?: boolean;
 }) {
   const [retrying, setRetrying] = useState(false);
   const isError = status === "error" || status === "table_missing";
@@ -406,8 +433,13 @@ function DatabaseSkeleton({
               <Button type="button" className="h-11 w-full rounded-xl" disabled={retrying} onClick={handleRetry}>
                 {retrying ? "Conectando..." : "Tentar novamente"}
               </Button>
+              {canContinueOffline ? (
+                <Button type="button" variant="outline" className="h-11 w-full rounded-xl" onClick={onContinueOffline}>
+                  Abrir última sessão salva
+                </Button>
+              ) : null}
               <p className="text-center text-xs leading-relaxed text-zinc-400">
-                Abra o Supabase → SQL Editor → cole o arquivo <strong>SQL_COMPLETO.sql</strong> → Run.
+                Se o app instalado não abrir, verifique internet/Wi‑Fi. A sessão salva neste aparelho permite continuar offline.
               </p>
             </div>
           ) : (
@@ -2683,7 +2715,7 @@ function VehicleEditSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { createOrUpdateVehicle } = useWorkshop();
+  const { createOrUpdateVehicle, deleteVehicle } = useWorkshop();
   const [plateEditable, setPlateEditable] = useState(false);
   const [draft, setDraft] = useState({
     plate: vehicle.plate,
@@ -2754,6 +2786,23 @@ function VehicleEditSheet({
     }
   }
 
+  function handleDelete() {
+    if (
+      !window.confirm(
+        `Excluir ${formatPlate(vehicle.plate)} (${vehicle.brand} ${vehicle.model})? As OS deste veículo sairão das listas principais.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      deleteVehicle(vehicle.id);
+      onOpenChange(false);
+      toast.success("Veículo excluído.");
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent>
@@ -2807,6 +2856,13 @@ function VehicleEditSheet({
             <Button type="submit" className="w-full">
               Salvar alterações
             </Button>
+            <button
+              type="button"
+              onClick={handleDelete}
+              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-full text-[13px] font-medium text-zinc-400 transition-colors hover:bg-rose-50 hover:text-rose-600 active:scale-[0.98]"
+            >
+              <Trash2 className="size-3.5" /> Excluir veículo
+            </button>
           </form>
         </div>
       </SheetContent>

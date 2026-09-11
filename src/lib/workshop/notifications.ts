@@ -21,8 +21,29 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return null;
 
   try {
-    swRegistration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    swRegistration = await navigator.serviceWorker.register("/sw.js", {
+      scope: "/",
+      updateViaCache: "none",
+    });
     console.log("[TF] Service Worker registered.", swRegistration.scope);
+
+    swRegistration.addEventListener("updatefound", () => {
+      const installing = swRegistration?.installing;
+      if (!installing) return;
+      installing.addEventListener("statechange", () => {
+        if (installing.state === "installed" && navigator.serviceWorker.controller) {
+          installing.postMessage({ type: "SKIP_WAITING" });
+        }
+      });
+    });
+
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (sessionStorage.getItem("tf-sw-reloaded") === "1") return;
+      sessionStorage.setItem("tf-sw-reloaded", "1");
+      window.location.reload();
+    });
+
+    void swRegistration.update();
     return swRegistration;
   } catch (error) {
     console.warn("[TF] Service Worker registration failed:", error);

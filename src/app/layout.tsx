@@ -17,14 +17,22 @@ export const metadata: Metadata = {
   title: "Total Flex OS",
   description: "Sistema mobile-first de Ordem de Serviço da Auto Mecânica Total Flex.",
   applicationName: "Total Flex OS",
+  manifest: "/manifest.webmanifest",
   icons: {
-    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
-    shortcut: "/icon.svg",
-    apple: "/icon.svg",
+    icon: [
+      { url: "/assets/logo.png", type: "image/png" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    shortcut: "/assets/logo.png",
+    apple: "/assets/logo.png",
   },
   appleWebApp: {
     capable: true,
     title: "Total Flex OS",
+    statusBarStyle: "default",
+  },
+  other: {
+    "mobile-web-app-capable": "yes",
   },
 };
 

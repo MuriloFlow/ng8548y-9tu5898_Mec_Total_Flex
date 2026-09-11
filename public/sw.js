@@ -1,19 +1,43 @@
-/* ==========================================================
-   Total Flex - Service Worker
-   Handles reminder notifications in the background.
-   ========================================================== */
+/* Total Flex — Service Worker (lembretes + fallback offline leve) */
 
-const CACHE_NAME = "tf-reminders-v1";
-// Install - activate immediately
-self.addEventListener("install", () => {
+const SW_VERSION = "tf-v2";
+const OFFLINE_URL = "/offline.html";
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(SW_VERSION).then((cache) => cache.add(OFFLINE_URL).catch(() => undefined)),
+  );
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(clients.claim());
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((key) => key !== SW_VERSION).map((key) => caches.delete(key))),
+    ).then(() => clients.claim()),
+  );
 });
 
-// Listen for messages from the main thread
+self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET") return;
+
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+
+  const isNavigation = event.request.mode === "navigate" || event.request.destination === "document";
+  if (!isNavigation) return;
+
+  event.respondWith(
+    fetch(event.request)
+      .then((response) => response)
+      .catch(async () => {
+        const cache = await caches.open(SW_VERSION);
+        const offline = await cache.match(OFFLINE_URL);
+        return offline ?? Response.error();
+      }),
+  );
+});
+
 self.addEventListener("message", (event) => {
   const { type, reminders, customers, vehicles } = event.data || {};
 
@@ -26,21 +50,18 @@ self.addEventListener("message", (event) => {
   }
 });
 
-// Periodic background sync (when supported)
 self.addEventListener("periodicsync", (event) => {
   if (event.tag === "check-reminders") {
     event.waitUntil(checkRemindersFromStorage());
   }
 });
 
-// Also check on notification click to bring app to focus
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
 
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
-      // Focus existing window or open new one
       for (const client of clientList) {
         if (client.url.includes(self.registration.scope) && "focus" in client) {
           return client.focus();
@@ -55,14 +76,14 @@ self.addEventListener("notificationclick", (event) => {
 
 async function checkRemindersFromStorage() {
   try {
-    const cache = await caches.open(CACHE_NAME);
+    const cache = await caches.open("tf-reminders-v1");
     const response = await cache.match("/reminders-data");
     if (response) {
       const data = await response.json();
       checkReminders(data.reminders || [], data.customers || [], data.vehicles || []);
     }
   } catch {
-    // Storage not available
+    // ignore
   }
 }
 
@@ -70,7 +91,6 @@ function checkReminders(reminders, customers, vehicles) {
   const now = new Date();
   let notified = [];
   try {
-    // Read from IndexedDB or fallback
     notified = JSON.parse(self._notifiedCache || "[]");
   } catch {
     notified = [];
@@ -93,7 +113,6 @@ function checkReminders(reminders, customers, vehicles) {
       const diffMs = dueDate.getTime() - now.getTime();
       const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
 
-      // Notify if due within 3 days or overdue (up to 7 days after)
       if (diffDays <= 3 && diffDays >= -7 && !notified.includes(reminder.id)) {
         const customer = customerMap[reminder.customerId];
         const vehicle = vehicleMap[reminder.vehicleId];
@@ -112,8 +131,8 @@ function checkReminders(reminders, customers, vehicles) {
 
         self.registration.showNotification("Total Flex — Retorno", {
           body,
-            icon: "/assets/logo.svg",
-            badge: "/assets/logo.svg",
+          icon: "/assets/logo.png",
+          badge: "/assets/logo.png",
           tag: `reminder-${reminder.id}`,
           renotify: true,
           data: { reminderId: reminder.id, url: "/" },
