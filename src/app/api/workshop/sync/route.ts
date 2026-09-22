@@ -174,9 +174,23 @@ export async function GET() {
       return NextResponse.json({ ok: true, state: saved.state, updatedAt: saved.updatedAt, source: "supabase" });
     }
 
+    let state = result.row.state;
+    try {
+      state = decryptWorkshopStateFromStorage(state);
+    } catch {
+      state = {
+        ...state,
+        customers: state.customers.map((customer) => ({
+          ...customer,
+          cpf: customer.cpf?.startsWith("enc:") ? "" : customer.cpf,
+          noCpf: customer.cpf?.startsWith("enc:") ? true : customer.noCpf,
+        })),
+      };
+    }
+
     return NextResponse.json({
       ok: true,
-      state: normalizeWorkshopState(decryptWorkshopStateFromStorage(result.row.state)),
+      state: normalizeWorkshopState(state),
       updatedAt: result.row.updated_at ?? result.row.state.updatedAt,
       source: "supabase",
     });

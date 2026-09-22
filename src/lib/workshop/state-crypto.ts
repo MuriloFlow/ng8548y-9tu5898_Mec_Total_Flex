@@ -15,9 +15,12 @@ export function encryptWorkshopStateForStorage(state: WorkshopState): WorkshopSt
 export function decryptWorkshopStateFromStorage(state: WorkshopState): WorkshopState {
   return {
     ...state,
-    customers: state.customers.map((customer) => ({
-      ...customer,
-      cpf: decryptCpf(customer.cpf),
-    })),
+    customers: state.customers.map((customer) => {
+      try {
+        return { ...customer, cpf: decryptCpf(customer.cpf) };
+      } catch {
+        return { ...customer, cpf: "" };
+      }
+    }),
   };
 }

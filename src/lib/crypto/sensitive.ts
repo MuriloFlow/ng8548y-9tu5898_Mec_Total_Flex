@@ -4,16 +4,22 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, scryptSync }
 const PREFIX = "enc:v1:";
 const ALGO = "aes-256-gcm";
 
-function encryptionSecret() {
-  return (
-    process.env.DATA_ENCRYPTION_KEY?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    "total-flex-local-dev-key"
-  );
+function encryptionSecrets() {
+  const secrets = [
+    process.env.DATA_ENCRYPTION_KEY?.trim(),
+    process.env.DATA_ENCRYPTION_KEY_FALLBACK?.trim(),
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
+    "total-flex-local-dev-key",
+  ].filter((value): value is string => Boolean(value));
+  return [...new Set(secrets)];
 }
 
-function encryptionKey() {
-  return scryptSync(encryptionSecret(), "total-flex-cpf-v1", 32);
+function encryptionSecret() {
+  return encryptionSecrets()[0] ?? "total-flex-local-dev-key";
+}
+
+function encryptionKey(secret = encryptionSecret()) {
+  return scryptSync(secret, "total-flex-cpf-v1", 32);
 }
 
 function hashKey() {
@@ -53,11 +59,23 @@ export function decryptCpf(value: string) {
   }
 
   const raw = Buffer.from(value.slice(PREFIX.length), "base64url");
+  if (raw.length < 29) {
+    return "";
+  }
+
   const iv = raw.subarray(0, 12);
   const tag = raw.subarray(12, 28);
   const encrypted = raw.subarray(28);
-  const decipher = createDecipheriv(ALGO, encryptionKey(), iv);
-  decipher.setAuthTag(tag);
-  const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
-  return decrypted.toString("utf8");
+
+  for (const secret of encryptionSecrets()) {
+    try {
+      const decipher = createDecipheriv(ALGO, encryptionKey(secret), iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8");
+    } catch {
+      // Try the next known secret. AES-GCM throws if the key/tag does not match.
+    }
+  }
+
+  return "";
 }
