@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { DOCUMENT_TYPE_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL } from "@/lib/workshop/constants";
 import {
   formatCustomerCpf,
-  formatCpf,
   formatCurrency,
   formatDate,
   formatDateTime,
@@ -29,11 +28,19 @@ import {
   getVehicle,
 } from "@/lib/workshop/selectors";
 import { useWorkshop } from "@/lib/workshop/store";
-import type { DocumentType, OrderItem, ServiceOrder, WorkshopState } from "@/lib/workshop/types";
+import type { Customer, DocumentType, OrderItem, Payment, ServiceOrder, WorkshopState } from "@/lib/workshop/types";
 
 type DocumentPreviewProps = {
   orderId: string;
 };
+
+const PAGE_W = 210;
+const PAGE_H = 297;
+const MARGIN_L = 10;
+const MARGIN_R = 10;
+const MARGIN_TOP = 8;
+const MARGIN_BOTTOM = 12;
+const CONTENT_BOTTOM = PAGE_H - MARGIN_BOTTOM;
 
 function itemTotal(item: OrderItem) {
   return item.quantity * (item.unitPrice + item.laborPrice) - item.discount;
@@ -62,154 +69,274 @@ export async function resolveDocumentLogoDataUrl(logoDataUrl?: string) {
   return loadLogoPngDataUrl();
 }
 
+type ItemRowLayout = { item: OrderItem; height: number; descLines: string[] };
+
+function measureItemRows(pdf: jsPDF, items: OrderItem[]): ItemRowLayout[] {
+  const descWidth = 118;
+  return items.map((item) => {
+    const lines = pdf.splitTextToSize(item.description || "—", descWidth);
+    const height = Math.max(10, 5 + lines.length * 4.2);
+    return { item, height, descLines: lines };
+  });
+}
+
+function drawDocumentHeader(
+  pdf: jsPDF,
+  state: WorkshopState,
+  order: ServiceOrder,
+  type: DocumentType,
+  customer: Customer | undefined,
+  vehicle: ReturnType<typeof getVehicle>,
+  logoDataUrl: string | undefined,
+  compact: boolean,
+) {
+  if (!compact) {
+    pdf.setLineWidth(0.35);
+    pdf.roundedRect(MARGIN_L, MARGIN_TOP, 190, 42, 2, 2);
+    pdf.setFont("helvetica", "bold");
+    const hasLogo = addRasterImage(pdf, logoDataUrl, MARGIN_L + 4, MARGIN_TOP + 2, 68, 32);
+    if (!hasLogo) {
+      pdf.setFontSize(10);
+      pdf.setFont("helvetica", "normal");
+      pdf.text(state.company.tradeName.toUpperCase(), MARGIN_L + 4, MARGIN_TOP + 16);
+    }
+    pdf.setFontSize(12);
+    pdf.setFont("helvetica", "bold");
+    pdf.text("MECÂNICA EM GERAL", 125, MARGIN_TOP + 10);
+    pdf.text("INJEÇÃO ELETRÔNICA", 125, MARGIN_TOP + 17);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(10);
+    pdf.text(`Tel.: ${formatPhone(state.company.phone)}`, 125, MARGIN_TOP + 27);
+    pdf.text(state.company.address, 125, MARGIN_TOP + 34, { maxWidth: 68 });
+
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(13);
+    pdf.text(`${DOCUMENT_TYPE_LABEL[type]} · ${order.number}`, MARGIN_L, 52);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(10);
+    pdf.text(`Cliente: ${customer?.name ?? ""}`, MARGIN_L, 60);
+    pdf.text(`CPF: ${formatCustomerCpf(customer ?? { cpf: "", noCpf: true })}`, 80, 60);
+    pdf.text(`Tel.: ${formatPhone(customer?.phone ?? "")}`, 130, 60);
+    pdf.text(`Emissão: ${formatDate(order.createdAt)}`, MARGIN_L, 67);
+    pdf.text(`Endereço: ${customer?.address ?? ""}`, MARGIN_L, 75);
+    pdf.text(`Bairro: ${customer?.district ?? ""}`, 110, 75);
+    pdf.text(`Placa: ${formatPlate(vehicle?.plate ?? "")}`, 165, 75);
+    pdf.text(`Veículo: ${vehicle?.model ?? ""}`, MARGIN_L, 83);
+    pdf.text(`Ano: ${vehicle?.year ?? ""}`, 80, 83);
+    pdf.text(`Cor: ${vehicle?.color ?? ""}`, 120, 83);
+    return 88;
+  }
+
+  pdf.setDrawColor(200, 200, 200);
+  pdf.setLineWidth(0.25);
+  pdf.line(MARGIN_L, MARGIN_TOP + 14, PAGE_W - MARGIN_R, MARGIN_TOP + 14);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(11);
+  pdf.text(`${DOCUMENT_TYPE_LABEL[type]} · ${order.number}`, MARGIN_L, MARGIN_TOP + 10);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(9);
+  pdf.text(
+    `${customer?.name ?? ""} · ${formatPlate(vehicle?.plate ?? "")} · ${vehicle?.model ?? ""}`,
+    MARGIN_L,
+    MARGIN_TOP + 22,
+    { maxWidth: 140 },
+  );
+  return MARGIN_TOP + 28;
+}
+
+function drawTableHeader(pdf: jsPDF, y: number) {
+  pdf.setFillColor(24, 24, 27);
+  pdf.rect(MARGIN_L, y, 190, 9, "F");
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(10);
+  pdf.text("Quant.", MARGIN_L + 3, y + 6);
+  pdf.text("Descrição", 42, y + 6);
+  pdf.text("TOTAL R$", 168, y + 6);
+  pdf.setTextColor(0, 0, 0);
+  pdf.setFont("helvetica", "normal");
+}
+
+function drawItemRow(pdf: jsPDF, row: ItemRowLayout, y: number) {
+  const { item, height, descLines } = row;
+  pdf.setDrawColor(0, 0, 0);
+  pdf.rect(MARGIN_L, y, 190, height);
+  pdf.line(32, y, 32, y + height);
+  pdf.line(160, y, 160, y + height);
+  pdf.setFontSize(10);
+  pdf.text(String(item.quantity), MARGIN_L + 4, y + Math.min(7, height - 3));
+  const lineTotal = item.quantity * (item.unitPrice + item.laborPrice) - item.discount;
+  pdf.text(formatCurrency(lineTotal).replace("R$", "").trim(), 164, y + Math.min(7, height - 3));
+  let textY = y + 5;
+  for (const line of descLines) {
+    pdf.text(line, 36, textY);
+    textY += 4.2;
+  }
+}
+
+function estimateFooterHeight(notes: string, hasPayment: boolean, type: DocumentType) {
+  const noteLines = Math.min(8, Math.ceil(notes.length / 48) || 1);
+  let h = 42 + noteLines * 3.5 + 30;
+  if (hasPayment) h += 6;
+  h += 28;
+  if (type === "fiscal_receipt") h += 6;
+  return h;
+}
+
+function drawFooterBlock(
+  pdf: jsPDF,
+  y: number,
+  order: ServiceOrder,
+  totals: ReturnType<typeof getOrderTotals>,
+  payments: Payment[],
+  type: DocumentType,
+  notes: string,
+) {
+  const obsH = Math.max(36, 12 + Math.min(8, pdf.splitTextToSize(notes || "—", 118).length) * 3.8);
+  const blockH = Math.max(obsH, 30);
+
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(10);
+  pdf.text("Observação", MARGIN_L, y + 8);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(9);
+  pdf.text(notes || "—", MARGIN_L, y + 15, { maxWidth: 118 });
+
+  const totalsX = 132;
+  const totalsH = 30;
+  pdf.rect(totalsX, y, 68, totalsH);
+  pdf.line(totalsX, y + 10, 200, y + 10);
+  pdf.line(totalsX, y + 20, 200, y + 20);
+  pdf.line(166, y, 166, y + totalsH);
+  pdf.setFontSize(10);
+  pdf.setFont("helvetica", "bold");
+  pdf.text("Total Peças", totalsX + 3, y + 7);
+  pdf.text("Total M.O.", totalsX + 3, y + 17);
+  pdf.text("Total Geral", totalsX + 3, y + 27);
+  pdf.setFont("helvetica", "normal");
+  pdf.text(formatCurrency(totals.subtotalParts).replace("R$", "").trim(), 170, y + 7);
+  pdf.text(formatCurrency(totals.subtotalLabor).replace("R$", "").trim(), 170, y + 17);
+  pdf.text(formatCurrency(totals.total).replace("R$", "").trim(), 170, y + 27);
+
+  const payInfoY = y + Math.max(blockH, totalsH) + 6;
+  pdf.setFontSize(8);
+  pdf.text(
+    `Pagamento: ${PAYMENT_STATUS_LABEL[order.paymentStatus]} · Pago ${formatCurrency(totals.paid)} · Saldo ${formatCurrency(totals.balance)}`,
+    MARGIN_L,
+    payInfoY,
+  );
+  let sigY = payInfoY + 9;
+  if (payments[0]) {
+    pdf.text(
+      `Último pgto: ${PAYMENT_METHOD_LABEL[payments[0].method]} em ${formatDateTime(payments[0].paidAt)}`,
+      MARGIN_L,
+      payInfoY + 5,
+    );
+    sigY = payInfoY + 14;
+  }
+
+  pdf.setFontSize(9);
+  pdf.text("Assinatura do cliente:", MARGIN_L, sigY);
+  pdf.line(MARGIN_L, sigY + 14, 90, sigY + 14);
+  pdf.text("Assinatura do mecânico:", 110, sigY);
+  pdf.line(110, sigY + 14, 200, sigY + 14);
+  addRasterImage(pdf, order.customerSignatureDataUrl, MARGIN_L, sigY + 1, 80, 12);
+  addRasterImage(pdf, order.mechanicSignatureDataUrl, 110, sigY + 1, 80, 12);
+
+  if (type === "fiscal_receipt") {
+    pdf.setTextColor(180, 83, 9);
+    pdf.setFontSize(7);
+    pdf.text("Comprovante interno. NF-e/NFS-e válida exige provedor fiscal autorizado.", MARGIN_L, sigY + 20);
+    pdf.setTextColor(0, 0, 0);
+  }
+
+  return sigY + (type === "fiscal_receipt" ? 24 : 18);
+}
+
+function drawPageNumber(pdf: jsPDF, page: number, total: number) {
+  pdf.setFontSize(8);
+  pdf.setTextColor(120, 120, 120);
+  pdf.text(`Página ${page} de ${total}`, PAGE_W - MARGIN_R, CONTENT_BOTTOM, { align: "right" });
+  pdf.setTextColor(0, 0, 0);
+}
+
+function paginateItemRows(itemRows: ItemRowLayout[]): { rows: ItemRowLayout[]; compact: boolean }[] {
+  if (!itemRows.length) return [{ rows: [], compact: false }];
+
+  const chunks: { rows: ItemRowLayout[]; compact: boolean }[] = [];
+  let current: ItemRowLayout[] = [];
+  let pageIndex = 0;
+  let y = 88 + 9;
+
+  const flush = () => {
+    chunks.push({ rows: current, compact: pageIndex > 0 });
+    current = [];
+    pageIndex += 1;
+    y = MARGIN_TOP + 28 + 9;
+  };
+
+  for (const row of itemRows) {
+    if (y + row.height > CONTENT_BOTTOM && current.length > 0) flush();
+    current.push(row);
+    y += row.height;
+  }
+
+  chunks.push({ rows: current, compact: pageIndex > 0 });
+  return chunks;
+}
+
+function lastChunkEndY(chunk: { rows: ItemRowLayout[]; compact: boolean }) {
+  let y = (chunk.compact ? MARGIN_TOP + 28 : 88) + 9;
+  for (const row of chunk.rows) y += row.height;
+  return y;
+}
+
 export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type: DocumentType, logoDataUrl?: string) {
   const customer = getCustomer(state, order.customerId);
   const vehicle = getVehicle(state, order.vehicleId);
   const items = getOrderDocumentItems(state, order.id);
   const payments = getOrderPayments(state, order.id);
   const totals = getOrderTotals(state, order.id);
-  const pdf = new jsPDF({ unit: "mm", format: "a4" });
+  const notes = order.customerNotes || order.diagnosis || "";
 
+  const pdf = new jsPDF({ unit: "mm", format: "a4" });
   pdf.setProperties({
     title: `${DOCUMENT_TYPE_LABEL[type]} ${order.number}`,
     subject: state.company.tradeName,
     creator: "Total Flex OS",
   });
 
-  // ─── Header box ───────────────────────────────────────────────────────────
-  pdf.setLineWidth(0.35);
-  pdf.roundedRect(10, 8, 190, 42, 2, 2);
-  pdf.setFont("helvetica", "bold");
-  const hasLogo = addRasterImage(pdf, logoDataUrl, 14, 10, 68, 32);
-  if (!hasLogo) {
-    pdf.setFontSize(10);
-    pdf.setFont("helvetica", "normal");
-    pdf.text(state.company.tradeName.toUpperCase(), 14, 24);
-  }
-  pdf.setFontSize(12);
-  pdf.text("MECÂNICA EM GERAL", 125, 18);
-  pdf.text("INJEÇÃO ELETRÔNICA", 125, 25);
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(10);
-  pdf.text(`Tel.: ${formatPhone(state.company.phone)}`, 125, 35);
-  pdf.text(state.company.address, 125, 42, { maxWidth: 68 });
+  const itemRows = measureItemRows(pdf, items);
+  const footerH = estimateFooterHeight(notes, Boolean(payments[0]), type);
+  const chunks = paginateItemRows(itemRows);
+  const lastChunk = chunks[chunks.length - 1];
+  const needsFooterPage = lastChunkEndY(lastChunk) + footerH + 4 > CONTENT_BOTTOM;
+  const pageCount = chunks.length + (needsFooterPage ? 1 : 0);
 
-  // ─── Document title ────────────────────────────────────────────────────────
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(13);
-  pdf.text(`${DOCUMENT_TYPE_LABEL[type]} · ${order.number}`, 10, 60);
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(10);
-
-  // ─── Customer info — 3 rows as requested ──────────────────────────────────
-  // Row 1: Cliente | CPF | Tel | Data de emissão
-  pdf.text(`Cliente: ${customer?.name ?? ""}`, 10, 68);
-  pdf.text(`CPF: ${formatCustomerCpf(customer ?? { cpf: "", noCpf: true })}`, 80, 68);
-  pdf.text(`Tel.: ${formatPhone(customer?.phone ?? "")}`, 130, 68);
-  pdf.text(`Emissão: ${formatDate(order.createdAt)}`, 10, 75);
-
-  // Row 2: Endereço | Bairro | Placa
-  pdf.text(`Endereço: ${customer?.address ?? ""}`, 10, 83);
-  pdf.text(`Bairro: ${customer?.district ?? ""}`, 110, 83);
-  pdf.text(`Placa: ${formatPlate(vehicle?.plate ?? "")}`, 165, 83);
-
-  // Row 3: Veículo | Ano | Cor
-  pdf.text(`Veículo: ${vehicle?.model ?? ""}`, 10, 91);
-  pdf.text(`Ano: ${vehicle?.year ?? ""}`, 80, 91);
-  pdf.text(`Cor: ${vehicle?.color ?? ""}`, 120, 91);
-
-  // ─── Items table ───────────────────────────────────────────────────────────
-  const tableTop = 96;
-  pdf.setFillColor(24, 24, 27);
-  pdf.rect(10, tableTop, 190, 9, "F");
-  pdf.setTextColor(255, 255, 255);
-  pdf.setFont("helvetica", "bold");
-  pdf.text("Quant.", 13, tableTop + 6);
-  pdf.text("Descrição", 42, tableTop + 6);
-  pdf.text("TOTAL R$", 168, tableTop + 6);
-  pdf.setTextColor(0, 0, 0);
-  pdf.setFont("helvetica", "normal");
-
-  let y = tableTop + 9;
-  const rowHeight = 10;
-  const rows = Math.max(10, items.length);
-  for (let index = 0; index < rows; index += 1) {
-    pdf.rect(10, y, 190, rowHeight);
-    pdf.line(32, y, 32, y + rowHeight);
-    pdf.line(160, y, 160, y + rowHeight);
-    const item = items[index];
-    if (item) {
-      pdf.text(String(item.quantity), 14, y + 7);
-      pdf.text(item.description, 36, y + 7, { maxWidth: 118 });
-      // itemTotal = quantity * (unitPrice + laborPrice) - discount
-      const lineTotal = item.quantity * (item.unitPrice + item.laborPrice) - item.discount;
-      pdf.text(formatCurrency(lineTotal).replace("R$", "").trim(), 164, y + 7);
+  chunks.forEach((chunk, index) => {
+    if (index > 0) pdf.addPage();
+    const headerEnd = drawDocumentHeader(pdf, state, order, type, customer, vehicle, logoDataUrl, chunk.compact);
+    let y = headerEnd + 9;
+    drawTableHeader(pdf, y);
+    y += 9;
+    for (const row of chunk.rows) {
+      drawItemRow(pdf, row, y);
+      y += row.height;
     }
-    y += rowHeight;
-  }
 
-  // ─── Observation + totals box ──────────────────────────────────────────────
-  const obsTop = y;
-  pdf.setFont("helvetica", "bold");
-  pdf.text("Observação", 10, obsTop + 8);
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(9);
-  pdf.text(order.customerNotes || order.diagnosis || "", 10, obsTop + 15, { maxWidth: 120 });
-  pdf.setFontSize(10);
+    const isLastChunk = index === chunks.length - 1;
+    if (isLastChunk && !needsFooterPage) {
+      drawFooterBlock(pdf, y + 4, order, totals, payments, type, notes);
+    }
 
-  const totalsX = 132;
-  const totalsH = 30;
-  pdf.rect(totalsX, obsTop, 68, totalsH);
-  pdf.line(totalsX, obsTop + 10, 200, obsTop + 10);
-  pdf.line(totalsX, obsTop + 20, 200, obsTop + 20);
-  pdf.line(166, obsTop, 166, obsTop + totalsH);
-  pdf.setFont("helvetica", "bold");
-  pdf.text("Total Peças", totalsX + 3, obsTop + 7);
-  pdf.text("Total M.O.", totalsX + 3, obsTop + 17);
-  pdf.text("Total Geral", totalsX + 3, obsTop + 27);
-  pdf.setFont("helvetica", "normal");
-  pdf.text(formatCurrency(totals.subtotalParts).replace("R$", "").trim(), 170, obsTop + 7);
-  pdf.text(formatCurrency(totals.subtotalLabor).replace("R$", "").trim(), 170, obsTop + 17);
-  pdf.text(formatCurrency(totals.total).replace("R$", "").trim(), 170, obsTop + 27);
+    drawPageNumber(pdf, index + 1, pageCount);
+  });
 
-  // ─── Payment info line ─────────────────────────────────────────────────────
-  const payInfoY = obsTop + totalsH + 6;
-  pdf.setFontSize(8);
-  pdf.text(
-    `Pagamento: ${PAYMENT_STATUS_LABEL[order.paymentStatus]} · Pago ${formatCurrency(totals.paid)} · Saldo ${formatCurrency(totals.balance)}`,
-    10,
-    payInfoY,
-  );
-  if (payments[0]) {
-    pdf.text(
-      `Último pgto: ${PAYMENT_METHOD_LABEL[payments[0].method]} em ${formatDateTime(payments[0].paidAt)}`,
-      10,
-      payInfoY + 5,
-    );
-  }
-
-  // ─── Signatures — always at the very bottom, no overlap ───────────────────
-  // Signatures are placed at fixed positions near bottom of page (A4 = 297mm)
-  // Ensure there's always enough room: place at y=265 or below obsTop+totalsH+20, whichever is lower
-  const sigY = Math.max(265, payInfoY + (payments[0] ? 14 : 9));
-
-  // Draw signature lines at the bottom
-  pdf.setFontSize(9);
-  pdf.text("Assinatura do cliente:", 10, sigY);
-  pdf.line(10, sigY + 14, 90, sigY + 14);
-
-  pdf.text("Assinatura do mecânico:", 110, sigY);
-  pdf.line(110, sigY + 14, 200, sigY + 14);
-
-  // Draw signature images above the lines
-  addRasterImage(pdf, order.customerSignatureDataUrl, 10, sigY + 1, 80, 12);
-  addRasterImage(pdf, order.mechanicSignatureDataUrl, 110, sigY + 1, 80, 12);
-
-  if (type === "fiscal_receipt") {
-    pdf.setTextColor(180, 83, 9);
-    pdf.setFontSize(7);
-    pdf.text("Comprovante interno. NF-e/NFS-e válida exige provedor fiscal autorizado.", 10, sigY + 18);
-    pdf.setTextColor(0, 0, 0);
+  if (needsFooterPage) {
+    pdf.addPage();
+    drawDocumentHeader(pdf, state, order, type, customer, vehicle, logoDataUrl, true);
+    drawFooterBlock(pdf, MARGIN_TOP + 36, order, totals, payments, type, notes);
+    drawPageNumber(pdf, pageCount, pageCount);
   }
 
   return pdf;
@@ -329,16 +456,13 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
               <span className="border-l border-white/40 px-2">Descrição</span>
               <span className="border-l border-white/40 px-2 text-right">TOTAL R$</span>
             </div>
-            {Array.from({ length: Math.max(9, payload.items.length) }).map((_, index) => {
-              const item = payload.items[index];
-              return (
-                <div key={item?.id ?? index} className="grid min-h-9 grid-cols-[56px_1fr_88px] border-t border-zinc-300">
-                  <span className="px-2 py-2">{item?.quantity ?? ""}</span>
-                  <span className="border-l border-zinc-300 px-2 py-2">{item?.description ?? ""}</span>
-                  <span className="border-l border-zinc-300 px-2 py-2 text-right">{item ? formatCurrency(itemTotal(item)) : ""}</span>
-                </div>
-              );
-            })}
+            {payload.items.map((item) => (
+              <div key={item.id} className="grid min-h-9 grid-cols-[56px_1fr_88px] border-t border-zinc-300">
+                <span className="px-2 py-2">{item.quantity}</span>
+                <span className="border-l border-zinc-300 px-2 py-2">{item.description}</span>
+                <span className="border-l border-zinc-300 px-2 py-2 text-right">{formatCurrency(itemTotal(item))}</span>
+              </div>
+            ))}
           </div>
 
           <div className="grid grid-cols-[1fr_136px] gap-3 pt-3">
