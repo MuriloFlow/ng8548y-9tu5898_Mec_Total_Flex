@@ -7,7 +7,7 @@ import { jsPDF } from "jspdf";
 import { QRCodeCanvas } from "qrcode.react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { DOCUMENT_TYPE_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL } from "@/lib/workshop/constants";
+import { DOCUMENT_TYPE_LABEL, ORDER_STATUS_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL } from "@/lib/workshop/constants";
 import {
   formatCustomerCpf,
   formatCurrency,
@@ -41,6 +41,39 @@ const MARGIN_R = 10;
 const MARGIN_TOP = 8;
 const MARGIN_BOTTOM = 12;
 const CONTENT_BOTTOM = PAGE_H - MARGIN_BOTTOM;
+/** Altura total do bloco superior na 1ª página (antes da tabela). */
+const FIRST_PAGE_HEADER_END = 112;
+
+type DocumentMeta = {
+  registeredAt: string;
+  publicToken: string;
+  version: number;
+  documentId: string;
+};
+
+function resolveDocumentMeta(state: WorkshopState, order: ServiceOrder, type: DocumentType): DocumentMeta {
+  const latest = state.documents
+    .filter((doc) => doc.orderId === order.id && doc.type === type && doc.status === "generated")
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+
+  return {
+    registeredAt: latest?.createdAt ?? order.finishedAt ?? order.updatedAt,
+    publicToken: latest?.publicToken ?? `${order.number.toLowerCase()}-registro`,
+    version: latest?.version ?? 1,
+    documentId: latest?.id ?? order.id,
+  };
+}
+
+function labelValue(pdf: jsPDF, label: string, value: string, x: number, y: number, maxW = 52) {
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(7.5);
+  pdf.setTextColor(82, 82, 91);
+  pdf.text(label.toUpperCase(), x, y);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(9);
+  pdf.setTextColor(24, 24, 27);
+  pdf.text(value || "—", x, y + 3.8, { maxWidth: maxW });
+}
 
 function itemTotal(item: OrderItem) {
   return item.quantity * (item.unitPrice + item.laborPrice) - item.discount;
@@ -80,6 +113,84 @@ function measureItemRows(pdf: jsPDF, items: OrderItem[]): ItemRowLayout[] {
   });
 }
 
+function drawHomologationBand(
+  pdf: jsPDF,
+  y: number,
+  order: ServiceOrder,
+  meta: DocumentMeta,
+  mechanicName: string,
+  docLabel: string,
+) {
+  const bandH = 16;
+  pdf.setFillColor(236, 253, 245);
+  pdf.setDrawColor(16, 185, 129);
+  pdf.setLineWidth(0.35);
+  pdf.roundedRect(MARGIN_L, y, 190, bandH, 1.5, 1.5, "FD");
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(6, 95, 70);
+  pdf.text("CERTIFICADO DE REGISTRO DIGITAL", MARGIN_L + 3, y + 5.5);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(7.5);
+  pdf.setTextColor(39, 39, 42);
+  pdf.text(
+    `${docLabel} homologada em ${formatDateTime(meta.registeredAt)} · OS aberta em ${formatDateTime(order.createdAt)} · Status: ${ORDER_STATUS_LABEL[order.status]}`,
+    MARGIN_L + 3,
+    y + 10,
+    { maxWidth: 138 },
+  );
+  pdf.text(`Resp.: ${mechanicName}`, MARGIN_L + 3, y + 14, { maxWidth: 138 });
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(7);
+  pdf.setTextColor(6, 95, 70);
+  pdf.text(`v${meta.version}`, 188, y + 5.5, { align: "right" });
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(6.5);
+  pdf.setTextColor(82, 82, 91);
+  const tokenShort = meta.publicToken.length > 22 ? `${meta.publicToken.slice(0, 22)}…` : meta.publicToken;
+  pdf.text(`Cód. ${tokenShort}`, 188, y + 10, { align: "right", maxWidth: 48 });
+  pdf.setTextColor(0, 0, 0);
+  return y + bandH;
+}
+
+function drawCustomerVehicleGrid(
+  pdf: jsPDF,
+  y: number,
+  customer: Customer | undefined,
+  vehicle: ReturnType<typeof getVehicle>,
+  order: ServiceOrder,
+) {
+  const boxH = 30;
+  pdf.setDrawColor(212, 212, 216);
+  pdf.setLineWidth(0.25);
+  pdf.roundedRect(MARGIN_L, y, 190, boxH, 1.5, 1.5);
+  pdf.line(MARGIN_L, y + 10, 200, y + 10);
+  pdf.line(MARGIN_L, y + 20, 200, y + 20);
+  pdf.line(105, y, 105, y + 10);
+  pdf.line(148, y, 148, y + 10);
+  pdf.line(105, y + 10, 105, y + 20);
+  pdf.line(42, y + 20, 42, y + boxH);
+  pdf.line(80, y + 20, 80, y + boxH);
+  pdf.line(118, y + 20, 118, y + boxH);
+  pdf.line(148, y + 20, 148, y + boxH);
+  pdf.line(178, y + 20, 178, y + boxH);
+
+  labelValue(pdf, "Cliente", customer?.name ?? "", MARGIN_L + 3, y + 2.5, 95);
+  labelValue(pdf, "CPF", formatCustomerCpf(customer ?? { cpf: "", noCpf: true }), 107, y + 2.5, 38);
+  labelValue(pdf, "Telefone", formatPhone(customer?.phone ?? ""), 150, y + 2.5, 45);
+
+  labelValue(pdf, "Abertura OS", formatDateTime(order.createdAt), MARGIN_L + 3, y + 12.5, 95);
+  labelValue(pdf, "Endereço", customer?.address ?? "", 107, y + 12.5, 88);
+
+  labelValue(pdf, "Bairro", customer?.district ?? "", MARGIN_L + 3, y + 22.5, 34);
+  labelValue(pdf, "Placa", formatPlate(vehicle?.plate ?? ""), 44, y + 22.5, 32);
+  labelValue(pdf, "Veículo", vehicle?.model ?? "", 82, y + 22.5, 32);
+  labelValue(pdf, "Ano", vehicle?.year ? String(vehicle.year) : "", 120, y + 22.5, 24);
+  labelValue(pdf, "Cor", vehicle?.color ?? "", 150, y + 22.5, 24);
+
+  return y + boxH;
+}
+
 function drawDocumentHeader(
   pdf: jsPDF,
   state: WorkshopState,
@@ -89,42 +200,45 @@ function drawDocumentHeader(
   vehicle: ReturnType<typeof getVehicle>,
   logoDataUrl: string | undefined,
   compact: boolean,
+  meta: DocumentMeta,
 ) {
   if (!compact) {
+    const companyBoxH = 40;
     pdf.setLineWidth(0.35);
-    pdf.roundedRect(MARGIN_L, MARGIN_TOP, 190, 42, 2, 2);
+    pdf.roundedRect(MARGIN_L, MARGIN_TOP, 190, companyBoxH, 2, 2);
     pdf.setFont("helvetica", "bold");
-    const hasLogo = addRasterImage(pdf, logoDataUrl, MARGIN_L + 4, MARGIN_TOP + 2, 68, 32);
+    const hasLogo = addRasterImage(pdf, logoDataUrl, MARGIN_L + 4, MARGIN_TOP + 3, 64, 30);
     if (!hasLogo) {
       pdf.setFontSize(10);
       pdf.setFont("helvetica", "normal");
-      pdf.text(state.company.tradeName.toUpperCase(), MARGIN_L + 4, MARGIN_TOP + 16);
+      pdf.text(state.company.tradeName.toUpperCase(), MARGIN_L + 4, MARGIN_TOP + 18);
     }
-    pdf.setFontSize(12);
+    pdf.setFontSize(11);
     pdf.setFont("helvetica", "bold");
-    pdf.text("MECÂNICA EM GERAL", 125, MARGIN_TOP + 10);
-    pdf.text("INJEÇÃO ELETRÔNICA", 125, MARGIN_TOP + 17);
+    pdf.text("MECÂNICA EM GERAL", 118, MARGIN_TOP + 10);
+    pdf.text("INJEÇÃO ELETRÔNICA", 118, MARGIN_TOP + 17);
     pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(10);
-    pdf.text(`Tel.: ${formatPhone(state.company.phone)}`, 125, MARGIN_TOP + 27);
-    pdf.text(state.company.address, 125, MARGIN_TOP + 34, { maxWidth: 68 });
+    pdf.setFontSize(9);
+    pdf.text(`Tel.: ${formatPhone(state.company.phone)}`, 118, MARGIN_TOP + 26);
+    pdf.setFontSize(8);
+    pdf.text(state.company.address, 118, MARGIN_TOP + 32, { maxWidth: 78 });
 
+    const titleY = MARGIN_TOP + companyBoxH + 7;
+    pdf.setDrawColor(24, 24, 27);
+    pdf.setLineWidth(0.4);
+    pdf.line(MARGIN_L, titleY - 3, 200, titleY - 3);
     pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(13);
-    pdf.text(`${DOCUMENT_TYPE_LABEL[type]} · ${order.number}`, MARGIN_L, 52);
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(10);
-    pdf.text(`Cliente: ${customer?.name ?? ""}`, MARGIN_L, 60);
-    pdf.text(`CPF: ${formatCustomerCpf(customer ?? { cpf: "", noCpf: true })}`, 80, 60);
-    pdf.text(`Tel.: ${formatPhone(customer?.phone ?? "")}`, 130, 60);
-    pdf.text(`Emissão: ${formatDate(order.createdAt)}`, MARGIN_L, 67);
-    pdf.text(`Endereço: ${customer?.address ?? ""}`, MARGIN_L, 75);
-    pdf.text(`Bairro: ${customer?.district ?? ""}`, 110, 75);
-    pdf.text(`Placa: ${formatPlate(vehicle?.plate ?? "")}`, 165, 75);
-    pdf.text(`Veículo: ${vehicle?.model ?? ""}`, MARGIN_L, 83);
-    pdf.text(`Ano: ${vehicle?.year ?? ""}`, 80, 83);
-    pdf.text(`Cor: ${vehicle?.color ?? ""}`, 120, 83);
-    return 88;
+    pdf.setFontSize(12);
+    pdf.setTextColor(24, 24, 27);
+    pdf.text(DOCUMENT_TYPE_LABEL[type].toUpperCase(), MARGIN_L, titleY + 1);
+    pdf.setFontSize(11);
+    pdf.text(order.number, 200, titleY + 1, { align: "right" });
+
+    const mechanicName = getEmployeeName(state, order.mechanicId);
+    const afterCert = drawHomologationBand(pdf, titleY + 5, order, meta, mechanicName, DOCUMENT_TYPE_LABEL[type]);
+    drawCustomerVehicleGrid(pdf, afterCert + 3, customer, vehicle, order);
+
+    return FIRST_PAGE_HEADER_END;
   }
 
   pdf.setDrawColor(200, 200, 200);
@@ -178,7 +292,7 @@ function estimateFooterHeight(notes: string, hasPayment: boolean, type: Document
   const noteLines = Math.min(8, Math.ceil(notes.length / 48) || 1);
   let h = 42 + noteLines * 3.5 + 30;
   if (hasPayment) h += 6;
-  h += 28;
+  h += 28 + 10;
   if (type === "fiscal_receipt") h += 6;
   return h;
 }
@@ -191,6 +305,8 @@ function drawFooterBlock(
   payments: Payment[],
   type: DocumentType,
   notes: string,
+  meta: DocumentMeta,
+  companyName: string,
 ) {
   const obsH = Math.max(36, 12 + Math.min(8, pdf.splitTextToSize(notes || "—", 118).length) * 3.8);
   const blockH = Math.max(obsH, 30);
@@ -243,14 +359,32 @@ function drawFooterBlock(
   addRasterImage(pdf, order.customerSignatureDataUrl, MARGIN_L, sigY + 1, 80, 12);
   addRasterImage(pdf, order.mechanicSignatureDataUrl, 110, sigY + 1, 80, 12);
 
+  const legalY = sigY + 18;
+  pdf.setFontSize(6.5);
+  pdf.setTextColor(82, 82, 91);
+  const finishedLine = order.finishedAt ? ` · Conclusão do serviço em ${formatDateTime(order.finishedAt)}` : "";
+  pdf.text(
+    `Este documento comprova o registro digital da OS no sistema ${companyName}. Homologado em ${formatDateTime(meta.registeredAt)}${finishedLine}.`,
+    MARGIN_L,
+    legalY,
+    { maxWidth: 186 },
+  );
+  pdf.text(
+    `Itens e valores acima constituem o registro oficial da ordem de serviço. Código de verificação: ${meta.publicToken} · ID ${meta.documentId.slice(0, 8)}`,
+    MARGIN_L,
+    legalY + 4,
+    { maxWidth: 186 },
+  );
+  pdf.setTextColor(0, 0, 0);
+
   if (type === "fiscal_receipt") {
     pdf.setTextColor(180, 83, 9);
     pdf.setFontSize(7);
-    pdf.text("Comprovante interno. NF-e/NFS-e válida exige provedor fiscal autorizado.", MARGIN_L, sigY + 20);
+    pdf.text("Comprovante interno. NF-e/NFS-e válida exige provedor fiscal autorizado.", MARGIN_L, legalY + 9);
     pdf.setTextColor(0, 0, 0);
   }
 
-  return sigY + (type === "fiscal_receipt" ? 24 : 18);
+  return legalY + (type === "fiscal_receipt" ? 14 : 8);
 }
 
 function drawPageNumber(pdf: jsPDF, page: number, total: number) {
@@ -266,7 +400,7 @@ function paginateItemRows(itemRows: ItemRowLayout[]): { rows: ItemRowLayout[]; c
   const chunks: { rows: ItemRowLayout[]; compact: boolean }[] = [];
   let current: ItemRowLayout[] = [];
   let pageIndex = 0;
-  let y = 88 + 9;
+  let y = FIRST_PAGE_HEADER_END + 9;
 
   const flush = () => {
     chunks.push({ rows: current, compact: pageIndex > 0 });
@@ -286,7 +420,7 @@ function paginateItemRows(itemRows: ItemRowLayout[]): { rows: ItemRowLayout[]; c
 }
 
 function lastChunkEndY(chunk: { rows: ItemRowLayout[]; compact: boolean }) {
-  let y = (chunk.compact ? MARGIN_TOP + 28 : 88) + 9;
+  let y = (chunk.compact ? MARGIN_TOP + 28 : FIRST_PAGE_HEADER_END) + 9;
   for (const row of chunk.rows) y += row.height;
   return y;
 }
@@ -298,6 +432,7 @@ export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type
   const payments = getOrderPayments(state, order.id);
   const totals = getOrderTotals(state, order.id);
   const notes = order.customerNotes || order.diagnosis || "";
+  const meta = resolveDocumentMeta(state, order, type);
 
   const pdf = new jsPDF({ unit: "mm", format: "a4" });
   pdf.setProperties({
@@ -315,7 +450,7 @@ export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type
 
   chunks.forEach((chunk, index) => {
     if (index > 0) pdf.addPage();
-    const headerEnd = drawDocumentHeader(pdf, state, order, type, customer, vehicle, logoDataUrl, chunk.compact);
+    const headerEnd = drawDocumentHeader(pdf, state, order, type, customer, vehicle, logoDataUrl, chunk.compact, meta);
     let y = headerEnd + 9;
     drawTableHeader(pdf, y);
     y += 9;
@@ -326,7 +461,7 @@ export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type
 
     const isLastChunk = index === chunks.length - 1;
     if (isLastChunk && !needsFooterPage) {
-      drawFooterBlock(pdf, y + 4, order, totals, payments, type, notes);
+      drawFooterBlock(pdf, y + 4, order, totals, payments, type, notes, meta, state.company.tradeName);
     }
 
     drawPageNumber(pdf, index + 1, pageCount);
@@ -334,8 +469,8 @@ export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type
 
   if (needsFooterPage) {
     pdf.addPage();
-    drawDocumentHeader(pdf, state, order, type, customer, vehicle, logoDataUrl, true);
-    drawFooterBlock(pdf, MARGIN_TOP + 36, order, totals, payments, type, notes);
+    drawDocumentHeader(pdf, state, order, type, customer, vehicle, logoDataUrl, true, meta);
+    drawFooterBlock(pdf, MARGIN_TOP + 36, order, totals, payments, type, notes, meta, state.company.tradeName);
     drawPageNumber(pdf, pageCount, pageCount);
   }
 
@@ -431,22 +566,68 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
             </div>
           </div>
 
-          <div className="space-y-1 border-b-2 border-zinc-950 py-3 text-sm">
-            <div className="flex justify-between gap-2">
-              <span>Data de Emissão: {formatDate(order.createdAt)}</span>
-              <strong>{order.number}</strong>
+          <div className="my-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-950">
+            <p className="font-bold uppercase tracking-wide text-emerald-800">Certificado de registro digital</p>
+            <p className="mt-1">
+              Homologado em{" "}
+              {formatDateTime(
+                latestDocument?.createdAt ?? order.finishedAt ?? order.updatedAt,
+              )}{" "}
+              · OS {order.number} · Status {ORDER_STATUS_LABEL[order.status]}
+            </p>
+            {latestDocument ? (
+              <p className="mt-0.5 text-emerald-800/90">
+                Versão v{latestDocument.version} · Código {latestDocument.publicToken}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="grid gap-0 overflow-hidden rounded-lg border border-zinc-300 text-xs">
+            <div className="grid grid-cols-3 border-b border-zinc-300 bg-zinc-50">
+              <div className="border-r border-zinc-300 p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">Cliente</p>
+                <p className="font-semibold">{payload.customer?.name}</p>
+              </div>
+              <div className="border-r border-zinc-300 p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">CPF</p>
+                <p>{formatCustomerCpf(payload.customer ?? { cpf: "", noCpf: true })}</p>
+              </div>
+              <div className="p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">Telefone</p>
+                <p>{formatPhone(payload.customer?.phone ?? "")}</p>
+              </div>
             </div>
-            <p>Cliente: {payload.customer?.name}</p>
-            <p>Endereço: {payload.customer?.address || "Não informado"}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <span>Bairro: {payload.customer?.district || "-"}</span>
-              <span>Tel.: {formatPhone(payload.customer?.phone ?? "")}</span>
+            <div className="grid grid-cols-2 border-b border-zinc-300">
+              <div className="border-r border-zinc-300 p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">Abertura OS</p>
+                <p>{formatDateTime(order.createdAt)}</p>
+              </div>
+              <div className="p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">Endereço</p>
+                <p>{payload.customer?.address || "—"}</p>
+              </div>
             </div>
-            <div className="grid grid-cols-4 gap-2">
-              <span className="col-span-1">Veículo: {payload.vehicle?.model}</span>
-              <span>Ano: {payload.vehicle?.year}</span>
-              <span>Cor: {payload.vehicle?.color}</span>
-              <span>Placa: {formatPlate(payload.vehicle?.plate ?? "")}</span>
+            <div className="grid grid-cols-5">
+              <div className="border-r border-zinc-300 p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">Bairro</p>
+                <p>{payload.customer?.district || "—"}</p>
+              </div>
+              <div className="border-r border-zinc-300 p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">Placa</p>
+                <p className="font-semibold">{formatPlate(payload.vehicle?.plate ?? "")}</p>
+              </div>
+              <div className="border-r border-zinc-300 p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">Veículo</p>
+                <p>{payload.vehicle?.model}</p>
+              </div>
+              <div className="border-r border-zinc-300 p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">Ano</p>
+                <p>{payload.vehicle?.year}</p>
+              </div>
+              <div className="p-2">
+                <p className="text-[10px] font-bold uppercase text-zinc-500">Cor</p>
+                <p>{payload.vehicle?.color}</p>
+              </div>
             </div>
           </div>
 
