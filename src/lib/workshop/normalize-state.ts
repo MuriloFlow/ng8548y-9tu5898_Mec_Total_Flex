@@ -14,8 +14,9 @@ function normalizeCustomer(customer: Customer): Customer {
 
 function normalizeOrders(state: WorkshopState): ServiceOrder[] {
   return state.orders.map((order) => {
-    if (order.homologatedAt) return order;
-    return { ...order, homologatedAt: resolveOrderHomologationRegisteredAt(state, order) };
+    const computed = resolveOrderHomologationRegisteredAt(state, order);
+    if (order.homologatedAt && order.homologatedAt <= computed) return order;
+    return { ...order, homologatedAt: computed };
   });
 }
 

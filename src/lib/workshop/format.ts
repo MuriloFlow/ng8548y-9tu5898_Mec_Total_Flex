@@ -7,6 +7,7 @@ export const dateFormatter = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit",
   month: "2-digit",
   year: "numeric",
+  timeZone: "America/Sao_Paulo",
 });
 
 export const dateTimeFormatter = new Intl.DateTimeFormat("pt-BR", {
@@ -15,6 +16,7 @@ export const dateTimeFormatter = new Intl.DateTimeFormat("pt-BR", {
   year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
+  timeZone: "America/Sao_Paulo",
 });
 
 export function onlyDigits(value: string) {

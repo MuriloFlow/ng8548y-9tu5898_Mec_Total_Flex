@@ -28,7 +28,7 @@ import {
   getOrderTotals,
   getVehicle,
 } from "@/lib/workshop/selectors";
-import { resolveOrderDocumentMeta, type OrderDocumentMeta } from "@/lib/workshop/document-meta";
+import { resolveOrderDocumentMeta, resolveOrderOpenedAt, type OrderDocumentMeta } from "@/lib/workshop/document-meta";
 import { useWorkshop } from "@/lib/workshop/store";
 import type { Customer, DocumentType, OrderItem, Payment, ServiceOrder, WorkshopState } from "@/lib/workshop/types";
 
@@ -115,6 +115,7 @@ function drawHomologationBand(
   meta: DocumentMeta,
   mechanicName: string,
   docLabel: string,
+  orderOpenedAt: string,
   qrDataUrl?: string,
 ) {
   const bandH = HOMOLOG_BAND_H;
@@ -152,7 +153,7 @@ function drawHomologationBand(
     meta.version > 1 && meta.issuedAt !== meta.firstRegisteredAt
       ? ` · Reemissão v${meta.version} em ${formatDateTime(meta.issuedAt)}`
       : "";
-  pdf.text(`OS aberta em ${formatDateTime(order.createdAt)} · Resp.: ${mechanicName}${reissue}`, MARGIN_L + 3, y + 14.5, {
+  pdf.text(`OS aberta em ${formatDateTime(orderOpenedAt)} · Resp.: ${mechanicName}${reissue}`, MARGIN_L + 3, y + 14.5, {
     maxWidth: textMaxW,
   });
   pdf.setFontSize(6.5);
@@ -181,7 +182,7 @@ function drawCustomerVehicleGrid(
   y: number,
   customer: Customer | undefined,
   vehicle: ReturnType<typeof getVehicle>,
-  order: ServiceOrder,
+  orderOpenedAt: string,
 ) {
   const boxH = CUSTOMER_GRID_H;
   pdf.setDrawColor(212, 212, 216);
@@ -202,7 +203,7 @@ function drawCustomerVehicleGrid(
   labelValue(pdf, "CPF", formatCustomerCpf(customer ?? { cpf: "", noCpf: true }), 107, y + 2.5, 38);
   labelValue(pdf, "Telefone", formatPhone(customer?.phone ?? ""), 150, y + 2.5, 45);
 
-  labelValue(pdf, "Abertura OS", formatDateTime(order.createdAt), MARGIN_L + 3, y + 12.5, 95);
+  labelValue(pdf, "Abertura OS", formatDateTime(orderOpenedAt), MARGIN_L + 3, y + 12.5, 95);
   labelValue(pdf, "Endereço", customer?.address ?? "", 107, y + 12.5, 88);
 
   labelValue(pdf, "Bairro", customer?.district ?? "", MARGIN_L + 3, y + 22.5, 34);
@@ -259,6 +260,7 @@ function drawDocumentHeader(
     pdf.text(order.number, 200, titleY + 1, { align: "right" });
 
     const mechanicName = resolveResponsibleName(state, order);
+    const orderOpenedAt = resolveOrderOpenedAt(state, order);
     const afterCert = drawHomologationBand(
       pdf,
       titleY + 5,
@@ -266,9 +268,10 @@ function drawDocumentHeader(
       meta,
       mechanicName,
       DOCUMENT_TYPE_LABEL[type],
+      orderOpenedAt,
       qrDataUrl,
     );
-    const gridBottom = drawCustomerVehicleGrid(pdf, afterCert + 3, customer, vehicle, order);
+    const gridBottom = drawCustomerVehicleGrid(pdf, afterCert + 3, customer, vehicle, orderOpenedAt);
 
     return gridBottom + 3;
   }
@@ -541,6 +544,10 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
     () => resolveOrderDocumentMeta(currentState, currentOrder, type),
     [currentOrder, currentState, type],
   );
+  const orderOpenedAt = useMemo(
+    () => resolveOrderOpenedAt(currentState, currentOrder),
+    [currentOrder, currentState],
+  );
   const publicUrl = buildPublicVerificationUrl(docMeta.publicToken);
 
   function createRecord() {
@@ -648,7 +655,7 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
             <div className="grid grid-cols-2 border-b border-zinc-300">
               <div className="border-r border-zinc-300 p-2">
                 <p className="text-[10px] font-bold uppercase text-zinc-500">Abertura OS</p>
-                <p>{formatDateTime(order.createdAt)}</p>
+                <p>{formatDateTime(orderOpenedAt)}</p>
               </div>
               <div className="p-2">
                 <p className="text-[10px] font-bold uppercase text-zinc-500">Endereço</p>

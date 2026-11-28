@@ -27,10 +27,7 @@ function orderItemFromAudit(state: WorkshopState, event: AuditEvent): OrderItem 
   return state.orderItems.find((item) => item.id === event.entityId);
 }
 
-/** Data real de homologação: abertura da OS, 1º serviço na lista ou log — nunca reimpressão de PDF. */
-export function resolveOrderHomologationRegisteredAt(state: WorkshopState, order: ServiceOrder): string {
-  if (order.homologatedAt) return order.homologatedAt;
-
+function collectOrderRegistrationTimestamps(state: WorkshopState, order: ServiceOrder): string[] {
   const itemTimes = state.orderItems
     .filter((item) => item.orderId === order.id)
     .map((item) => item.createdAt);
@@ -46,10 +43,19 @@ export function resolveOrderHomologationRegisteredAt(state: WorkshopState, order
     })
     .map((event) => event.occurredAt);
 
-  return (
-    earliestTimestamp([order.createdAt, ...itemTimes, ...auditTimes]) ??
-    order.createdAt
+  return [order.homologatedAt, order.createdAt, ...itemTimes, ...auditTimes].filter(
+    (value): value is string => Boolean(value),
   );
+}
+
+/** Data real de homologação: menor data entre abertura, 1º serviço e log — nunca reimpressão de PDF. */
+export function resolveOrderHomologationRegisteredAt(state: WorkshopState, order: ServiceOrder): string {
+  return earliestTimestamp(collectOrderRegistrationTimestamps(state, order)) ?? order.createdAt;
+}
+
+/** Abertura da OS na base (igual à homologação operacional; não usa data de download). */
+export function resolveOrderOpenedAt(state: WorkshopState, order: ServiceOrder): string {
+  return resolveOrderHomologationRegisteredAt(state, order);
 }
 
 export function resolveOrderDocumentMeta(

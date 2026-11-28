@@ -2,7 +2,7 @@ import "server-only";
 
 import { DOCUMENT_TYPE_LABEL, ORDER_STATUS_LABEL } from "@/lib/workshop/constants";
 import { formatCurrency, formatCustomerCpf, formatDateTime, formatPlate } from "@/lib/workshop/format";
-import { resolveOrderHomologationRegisteredAt } from "@/lib/workshop/document-meta";
+import { resolveOrderHomologationRegisteredAt, resolveOrderOpenedAt } from "@/lib/workshop/document-meta";
 import { getOrderDocumentItems, getOrderTotals, getVehicle } from "@/lib/workshop/selectors";
 import { loadWorkshopStateServer } from "@/lib/workshop/server-snapshot";
 import { isValidPublicVerificationToken } from "@/lib/workshop/public-token";
@@ -75,7 +75,7 @@ export async function verifyPublicReceipt(token: string): Promise<PublicReceiptV
     vehicleModel: [vehicle?.brand, vehicle?.model].filter(Boolean).join(" ") || "—",
     registeredAt: resolveOrderHomologationRegisteredAt(state, order),
     issuedAt: document.createdAt,
-    orderOpenedAt: order.createdAt,
+    orderOpenedAt: resolveOrderOpenedAt(state, order),
     finishedAt: order.finishedAt,
     documentVersion: document.version,
     publicToken: document.publicToken,
