@@ -3565,7 +3565,7 @@ function FiscalDocumentSheet({
     try {
       ensureFiscalDocument();
       const logo = await resolveDocumentLogoDataUrl(logoDataUrl);
-      const pdf = buildDocumentPdf(currentState, selectedOrder, "fiscal_receipt", logo);
+      const pdf = await buildDocumentPdf(currentState, selectedOrder, "fiscal_receipt", logo);
       const fileName = `${selectedOrder.number}-nota-fiscal.pdf`;
 
       if (mode === "download") {
@@ -3801,7 +3801,7 @@ function FinalizeServicePanel({ orderId, onBack }: { orderId: string; onBack: ()
   async function handlePdf(mode: "download" | "print" | "share") {
     const pdfOrder = currentState.orders.find((item) => item.id === orderId) ?? currentOrder;
     const logo = await resolveDocumentLogoDataUrl(logoDataUrl);
-    const pdf = buildDocumentPdf(currentState, pdfOrder, "service_order", logo);
+    const pdf = await buildDocumentPdf(currentState, pdfOrder, "service_order", logo);
     const fileName = `${pdfOrder.number}-final.pdf`;
 
     if (mode === "download") {

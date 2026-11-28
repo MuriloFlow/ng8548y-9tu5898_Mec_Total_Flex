@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { readEntitlementCache, writeEntitlementCache } from "@/lib/flowdesk/cache";
 
-const EXEMPT_PREFIXES = ["/api/flowdesk/", "/api/health", "/api/auth/login"];
+const EXEMPT_PREFIXES = ["/api/flowdesk/", "/api/health", "/api/auth/login", "/api/comprovante/"];
 
 function flowdeskMode(): "enforce" | "monitor" | "off" {
   const raw = (process.env.FLOWDESK_MODE ?? "enforce").toLowerCase();

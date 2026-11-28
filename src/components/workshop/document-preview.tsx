@@ -18,6 +18,7 @@ import {
   newId,
 } from "@/lib/workshop/format";
 import { loadLogoPngDataUrl, useLogoPngDataUrl } from "@/lib/workshop/logo-raster";
+import { buildPublicVerificationUrl, createVerificationQrDataUrl } from "@/lib/workshop/public-verification";
 import {
   getCustomer,
   getEmployeeName,
@@ -42,7 +43,7 @@ const MARGIN_TOP = 8;
 const MARGIN_BOTTOM = 12;
 const CONTENT_BOTTOM = PAGE_H - MARGIN_BOTTOM;
 /** Altura total do bloco superior na 1ª página (antes da tabela). */
-const FIRST_PAGE_HEADER_END = 112;
+const FIRST_PAGE_HEADER_END = 118;
 
 type DocumentMeta = {
   registeredAt: string;
@@ -120,8 +121,9 @@ function drawHomologationBand(
   meta: DocumentMeta,
   mechanicName: string,
   docLabel: string,
+  qrDataUrl?: string,
 ) {
-  const bandH = 16;
+  const bandH = 22;
   pdf.setFillColor(236, 253, 245);
   pdf.setDrawColor(16, 185, 129);
   pdf.setLineWidth(0.35);
@@ -134,21 +136,26 @@ function drawHomologationBand(
   pdf.setFontSize(7.5);
   pdf.setTextColor(39, 39, 42);
   pdf.text(
-    `${docLabel} homologada em ${formatDateTime(meta.registeredAt)} · OS aberta em ${formatDateTime(order.createdAt)} · Status: ${ORDER_STATUS_LABEL[order.status]}`,
+    `${docLabel} homologada em ${formatDateTime(meta.registeredAt)} · Status: ${ORDER_STATUS_LABEL[order.status]}`,
     MARGIN_L + 3,
     y + 10,
-    { maxWidth: 138 },
+    { maxWidth: 118 },
   );
-  pdf.text(`Resp.: ${mechanicName}`, MARGIN_L + 3, y + 14, { maxWidth: 138 });
+  pdf.text(`OS aberta em ${formatDateTime(order.createdAt)} · Resp.: ${mechanicName}`, MARGIN_L + 3, y + 14.5, {
+    maxWidth: 118,
+  });
+  pdf.setFontSize(6.5);
+  pdf.text("Escaneie o QR para validar o comprovante online.", MARGIN_L + 3, y + 18.5, { maxWidth: 118 });
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(7);
   pdf.setTextColor(6, 95, 70);
-  pdf.text(`v${meta.version}`, 188, y + 5.5, { align: "right" });
+  pdf.text(`v${meta.version}`, 152, y + 6);
   pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(6.5);
+  pdf.setFontSize(6);
   pdf.setTextColor(82, 82, 91);
-  const tokenShort = meta.publicToken.length > 22 ? `${meta.publicToken.slice(0, 22)}…` : meta.publicToken;
-  pdf.text(`Cód. ${tokenShort}`, 188, y + 10, { align: "right", maxWidth: 48 });
+  const tokenShort = meta.publicToken.length > 18 ? `${meta.publicToken.slice(0, 18)}…` : meta.publicToken;
+  pdf.text(`Cód. ${tokenShort}`, 152, y + 10, { maxWidth: 34 });
+  if (qrDataUrl) addRasterImage(pdf, qrDataUrl, 168, y + 2, 20, 20);
   pdf.setTextColor(0, 0, 0);
   return y + bandH;
 }
@@ -201,6 +208,7 @@ function drawDocumentHeader(
   logoDataUrl: string | undefined,
   compact: boolean,
   meta: DocumentMeta,
+  qrDataUrl?: string,
 ) {
   if (!compact) {
     const companyBoxH = 40;
@@ -235,7 +243,15 @@ function drawDocumentHeader(
     pdf.text(order.number, 200, titleY + 1, { align: "right" });
 
     const mechanicName = getEmployeeName(state, order.mechanicId);
-    const afterCert = drawHomologationBand(pdf, titleY + 5, order, meta, mechanicName, DOCUMENT_TYPE_LABEL[type]);
+    const afterCert = drawHomologationBand(
+      pdf,
+      titleY + 5,
+      order,
+      meta,
+      mechanicName,
+      DOCUMENT_TYPE_LABEL[type],
+      qrDataUrl,
+    );
     drawCustomerVehicleGrid(pdf, afterCert + 3, customer, vehicle, order);
 
     return FIRST_PAGE_HEADER_END;
@@ -425,7 +441,12 @@ function lastChunkEndY(chunk: { rows: ItemRowLayout[]; compact: boolean }) {
   return y;
 }
 
-export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type: DocumentType, logoDataUrl?: string) {
+export async function buildDocumentPdf(
+  state: WorkshopState,
+  order: ServiceOrder,
+  type: DocumentType,
+  logoDataUrl?: string,
+) {
   const customer = getCustomer(state, order.customerId);
   const vehicle = getVehicle(state, order.vehicleId);
   const items = getOrderDocumentItems(state, order.id);
@@ -433,6 +454,9 @@ export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type
   const totals = getOrderTotals(state, order.id);
   const notes = order.customerNotes || order.diagnosis || "";
   const meta = resolveDocumentMeta(state, order, type);
+  const logo = await resolveDocumentLogoDataUrl(logoDataUrl);
+  const verifyUrl = buildPublicVerificationUrl(meta.publicToken);
+  const qrDataUrl = await createVerificationQrDataUrl(verifyUrl);
 
   const pdf = new jsPDF({ unit: "mm", format: "a4" });
   pdf.setProperties({
@@ -450,7 +474,7 @@ export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type
 
   chunks.forEach((chunk, index) => {
     if (index > 0) pdf.addPage();
-    const headerEnd = drawDocumentHeader(pdf, state, order, type, customer, vehicle, logoDataUrl, chunk.compact, meta);
+    const headerEnd = drawDocumentHeader(pdf, state, order, type, customer, vehicle, logo, chunk.compact, meta, qrDataUrl);
     let y = headerEnd + 9;
     drawTableHeader(pdf, y);
     y += 9;
@@ -469,7 +493,7 @@ export function buildDocumentPdf(state: WorkshopState, order: ServiceOrder, type
 
   if (needsFooterPage) {
     pdf.addPage();
-    drawDocumentHeader(pdf, state, order, type, customer, vehicle, logoDataUrl, true, meta);
+    drawDocumentHeader(pdf, state, order, type, customer, vehicle, logo, true, meta, qrDataUrl);
     drawFooterBlock(pdf, MARGIN_TOP + 36, order, totals, payments, type, notes, meta, state.company.tradeName);
     drawPageNumber(pdf, pageCount, pageCount);
   }
@@ -499,7 +523,7 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
   const currentOrder = order;
   const latestDocument = payload.documents[0];
   const token = latestDocument?.publicToken ?? `${currentOrder.number.toLowerCase()}-preview`;
-  const publicUrl = `https://totalflex.local/docs/${token}`;
+  const publicUrl = buildPublicVerificationUrl(latestDocument?.publicToken ?? token);
 
   function createRecord() {
     try {
@@ -512,7 +536,7 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
 
   async function downloadPdf(mode: "download" | "print" | "share") {
     const logo = await resolveDocumentLogoDataUrl(logoDataUrl);
-    const pdf = buildDocumentPdf(currentState, currentOrder, type, logo);
+    const pdf = await buildDocumentPdf(currentState, currentOrder, type, logo);
     const fileName = `${currentOrder.number}-${type}.pdf`;
 
     if (mode === "download") {
@@ -577,7 +601,10 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
             </p>
             {latestDocument ? (
               <p className="mt-0.5 text-emerald-800/90">
-                Versão v{latestDocument.version} · Código {latestDocument.publicToken}
+                Versão v{latestDocument.version} ·{" "}
+                <a href={publicUrl} target="_blank" rel="noreferrer" className="font-semibold underline">
+                  Verificar comprovante online
+                </a>
               </p>
             ) : null}
           </div>
