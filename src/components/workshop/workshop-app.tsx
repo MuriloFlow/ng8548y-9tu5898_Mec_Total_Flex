@@ -3552,7 +3552,7 @@ function FiscalDocumentSheet({
   function ensureFiscalDocument() {
     if (!selectedOrder) throw new Error("Nenhuma OS encontrada para este cliente.");
     if (latestFiscalDocument || generatedFiscalDocs.current.has(selectedOrder.id)) return;
-    generateDocument(selectedOrder.id, "fiscal_receipt", newId("document_op"));
+    generateDocument(selectedOrder.id, "fiscal_receipt", `fiscal-receipt-${selectedOrder.id}`);
     generatedFiscalDocs.current.add(selectedOrder.id);
   }
 

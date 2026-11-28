@@ -2,6 +2,7 @@ import "server-only";
 
 import { DOCUMENT_TYPE_LABEL, ORDER_STATUS_LABEL } from "@/lib/workshop/constants";
 import { formatCurrency, formatCustomerCpf, formatDateTime, formatPlate } from "@/lib/workshop/format";
+import { resolveOrderFirstHomologationAt } from "@/lib/workshop/document-meta";
 import { getOrderDocumentItems, getOrderTotals, getVehicle } from "@/lib/workshop/selectors";
 import { loadWorkshopStateServer } from "@/lib/workshop/server-snapshot";
 import type { DocumentType } from "@/lib/workshop/types";
@@ -18,7 +19,10 @@ export type PublicReceiptVerification = {
   customerCpfMasked: string;
   vehiclePlate: string;
   vehicleModel: string;
+  /** Data do primeiro registro homologado (imutável). */
   registeredAt: string;
+  /** Data desta versão do comprovante. */
+  issuedAt: string;
   orderOpenedAt: string;
   finishedAt?: string;
   documentVersion: number;
@@ -66,7 +70,8 @@ export async function verifyPublicReceipt(token: string): Promise<PublicReceiptV
     customerCpfMasked: cpfMasked,
     vehiclePlate: formatPlate(vehicle?.plate ?? ""),
     vehicleModel: [vehicle?.brand, vehicle?.model].filter(Boolean).join(" ") || "—",
-    registeredAt: document.createdAt,
+    registeredAt: resolveOrderFirstHomologationAt(state, order),
+    issuedAt: document.createdAt,
     orderOpenedAt: order.createdAt,
     finishedAt: order.finishedAt,
     documentVersion: document.version,
@@ -83,6 +88,6 @@ export async function verifyPublicReceipt(token: string): Promise<PublicReceiptV
       paid: totals.paid,
       balance: totals.balance,
     },
-    message: `Comprovante autêntico: ${DOCUMENT_TYPE_LABEL[document.type]} ${order.number} registrada digitalmente pela ${state.company.tradeName} em ${formatDateTime(document.createdAt)}.`,
+    message: `Comprovante autêntico: ${DOCUMENT_TYPE_LABEL[document.type]} ${order.number} homologada em ${formatDateTime(resolveOrderFirstHomologationAt(state, order))} pela ${state.company.tradeName}.`,
   };
 }

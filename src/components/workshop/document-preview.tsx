@@ -28,6 +28,7 @@ import {
   getOrderTotals,
   getVehicle,
 } from "@/lib/workshop/selectors";
+import { resolveOrderDocumentMeta, type OrderDocumentMeta } from "@/lib/workshop/document-meta";
 import { useWorkshop } from "@/lib/workshop/store";
 import type { Customer, DocumentType, OrderItem, Payment, ServiceOrder, WorkshopState } from "@/lib/workshop/types";
 
@@ -45,24 +46,14 @@ const CONTENT_BOTTOM = PAGE_H - MARGIN_BOTTOM;
 /** Altura total do bloco superior na 1ª página (antes da tabela). */
 const FIRST_PAGE_HEADER_END = 118;
 
-type DocumentMeta = {
-  registeredAt: string;
-  publicToken: string;
-  version: number;
-  documentId: string;
-};
+type DocumentMeta = OrderDocumentMeta;
 
-function resolveDocumentMeta(state: WorkshopState, order: ServiceOrder, type: DocumentType): DocumentMeta {
-  const latest = state.documents
-    .filter((doc) => doc.orderId === order.id && doc.type === type && doc.status === "generated")
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-
-  return {
-    registeredAt: latest?.createdAt ?? order.finishedAt ?? order.updatedAt,
-    publicToken: latest?.publicToken ?? `${order.number.toLowerCase()}-registro`,
-    version: latest?.version ?? 1,
-    documentId: latest?.id ?? order.id,
-  };
+function resolveResponsibleName(state: WorkshopState, order: ServiceOrder) {
+  const mechanic = getEmployeeName(state, order.mechanicId);
+  if (mechanic !== "Não definido") return mechanic;
+  const advisor = getEmployeeName(state, order.advisorId);
+  if (advisor !== "Não definido") return advisor;
+  return "Oficina";
 }
 
 function labelValue(pdf: jsPDF, label: string, value: string, x: number, y: number, maxW = 52) {
@@ -136,12 +127,16 @@ function drawHomologationBand(
   pdf.setFontSize(7.5);
   pdf.setTextColor(39, 39, 42);
   pdf.text(
-    `${docLabel} homologada em ${formatDateTime(meta.registeredAt)} · Status: ${ORDER_STATUS_LABEL[order.status]}`,
+    `Registro homologado em ${formatDateTime(meta.firstRegisteredAt)} · Status: ${ORDER_STATUS_LABEL[order.status]}`,
     MARGIN_L + 3,
     y + 10,
     { maxWidth: 118 },
   );
-  pdf.text(`OS aberta em ${formatDateTime(order.createdAt)} · Resp.: ${mechanicName}`, MARGIN_L + 3, y + 14.5, {
+  const reissue =
+    meta.version > 1 && meta.issuedAt !== meta.firstRegisteredAt
+      ? ` · Reemissão v${meta.version} em ${formatDateTime(meta.issuedAt)}`
+      : "";
+  pdf.text(`OS aberta em ${formatDateTime(order.createdAt)} · Resp.: ${mechanicName}${reissue}`, MARGIN_L + 3, y + 14.5, {
     maxWidth: 118,
   });
   pdf.setFontSize(6.5);
@@ -242,7 +237,7 @@ function drawDocumentHeader(
     pdf.setFontSize(11);
     pdf.text(order.number, 200, titleY + 1, { align: "right" });
 
-    const mechanicName = getEmployeeName(state, order.mechanicId);
+    const mechanicName = resolveResponsibleName(state, order);
     const afterCert = drawHomologationBand(
       pdf,
       titleY + 5,
@@ -380,7 +375,7 @@ function drawFooterBlock(
   pdf.setTextColor(82, 82, 91);
   const finishedLine = order.finishedAt ? ` · Conclusão do serviço em ${formatDateTime(order.finishedAt)}` : "";
   pdf.text(
-    `Este documento comprova o registro digital da OS no sistema ${companyName}. Homologado em ${formatDateTime(meta.registeredAt)}${finishedLine}.`,
+    `Este documento comprova o registro digital da OS no sistema ${companyName}. Homologação original em ${formatDateTime(meta.firstRegisteredAt)}${finishedLine}.`,
     MARGIN_L,
     legalY,
     { maxWidth: 186 },
@@ -453,7 +448,7 @@ export async function buildDocumentPdf(
   const payments = getOrderPayments(state, order.id);
   const totals = getOrderTotals(state, order.id);
   const notes = order.customerNotes || order.diagnosis || "";
-  const meta = resolveDocumentMeta(state, order, type);
+  const meta = resolveOrderDocumentMeta(state, order, type);
   const logo = await resolveDocumentLogoDataUrl(logoDataUrl);
   const verifyUrl = buildPublicVerificationUrl(meta.publicToken);
   const qrDataUrl = await createVerificationQrDataUrl(verifyUrl);
@@ -521,9 +516,11 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
 
   const currentState = state;
   const currentOrder = order;
-  const latestDocument = payload.documents[0];
-  const token = latestDocument?.publicToken ?? `${currentOrder.number.toLowerCase()}-preview`;
-  const publicUrl = buildPublicVerificationUrl(latestDocument?.publicToken ?? token);
+  const docMeta = useMemo(
+    () => resolveOrderDocumentMeta(currentState, currentOrder, type),
+    [currentOrder, currentState, type],
+  );
+  const publicUrl = buildPublicVerificationUrl(docMeta.publicToken);
 
   function createRecord() {
     try {
@@ -593,20 +590,19 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
           <div className="my-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-950">
             <p className="font-bold uppercase tracking-wide text-emerald-800">Certificado de registro digital</p>
             <p className="mt-1">
-              Homologado em{" "}
-              {formatDateTime(
-                latestDocument?.createdAt ?? order.finishedAt ?? order.updatedAt,
-              )}{" "}
-              · OS {order.number} · Status {ORDER_STATUS_LABEL[order.status]}
+              Registro homologado em {formatDateTime(docMeta.firstRegisteredAt)} · OS {order.number} · Status{" "}
+              {ORDER_STATUS_LABEL[order.status]}
             </p>
-            {latestDocument ? (
-              <p className="mt-0.5 text-emerald-800/90">
-                Versão v{latestDocument.version} ·{" "}
-                <a href={publicUrl} target="_blank" rel="noreferrer" className="font-semibold underline">
-                  Verificar comprovante online
-                </a>
+            {docMeta.version > 1 && docMeta.issuedAt !== docMeta.firstRegisteredAt ? (
+              <p className="mt-0.5 text-emerald-900/80">
+                Reemissão v{docMeta.version} em {formatDateTime(docMeta.issuedAt)}
               </p>
             ) : null}
+            <p className="mt-0.5 text-emerald-800/90">
+              <a href={publicUrl} target="_blank" rel="noreferrer" className="font-semibold underline">
+                Verificar comprovante online
+              </a>
+            </p>
           </div>
 
           <div className="grid gap-0 overflow-hidden rounded-lg border border-zinc-300 text-xs">
