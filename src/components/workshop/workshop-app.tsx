@@ -453,8 +453,8 @@ function DatabaseSkeleton({
 
 function LoginScreen() {
   const { login } = useWorkshop();
-  const [username, setUsername] = useState("totalflex");
-  const [password, setPassword] = useState("1234");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -494,38 +494,51 @@ function LoginScreen() {
               <BrandMark size="sm" />
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-6">
+            <form onSubmit={handleSubmit} className="relative space-y-6" autoComplete="off">
               <div className="space-y-1">
                 <h2 className="text-xl font-semibold tracking-[-0.02em] text-zinc-900">Entrar no sistema</h2>
                 <p className="text-sm text-zinc-500">Acesse com seu usuário e senha</p>
               </div>
 
+              <div aria-hidden className="pointer-events-none absolute size-0 overflow-hidden opacity-0">
+                <input tabIndex={-1} autoComplete="username" name="fake_user" defaultValue="" readOnly />
+              </div>
+
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <Label htmlFor="username" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+                  <Label htmlFor="tf-workshop-user" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
                     Usuário
                   </Label>
                   <Input
-                    id="username"
+                    id="tf-workshop-user"
+                    name="tf_workshop_user"
                     value={username}
                     onChange={(event) => setUsername(event.target.value)}
-                    autoComplete="username"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore
                     placeholder="seu.usuario"
-                    className="h-11 rounded-xl border-zinc-200 bg-zinc-50/80 px-4"
+                    className="h-11 rounded-xl border-zinc-200 bg-white px-4"
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="password" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+                  <Label htmlFor="tf-workshop-secret" className="text-xs font-medium uppercase tracking-wide text-zinc-500">
                     Senha
                   </Label>
                   <Input
-                    id="password"
+                    id="tf-workshop-secret"
+                    name="tf_workshop_secret"
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     type="password"
-                    autoComplete="current-password"
+                    autoComplete="new-password"
+                    data-lpignore="true"
+                    data-1p-ignore
                     placeholder="••••••••"
-                    className="h-11 rounded-xl border-zinc-200 bg-zinc-50/80 px-4"
+                    className="h-11 rounded-xl border-zinc-200 bg-white px-4"
                   />
                 </div>
               </div>
@@ -534,9 +547,8 @@ function LoginScreen() {
                 <ShieldCheck className="size-4" /> {loading ? "Validando acesso..." : "Acessar"}
               </Button>
 
-              <p className="border-t border-zinc-100 pt-4 text-center text-xs text-zinc-400">
-                Primeiro acesso: <span className="font-medium text-zinc-500">totalflex</span> ·{" "}
-                <span className="font-medium text-zinc-500">1234</span>
+              <p className="border-t border-zinc-100 pt-4 text-center text-xs leading-relaxed text-zinc-400">
+                A sessão permanece ativa neste aparelho até você tocar em <strong className="font-medium text-zinc-500">Sair</strong>.
               </p>
             </form>
           </div>
@@ -1107,7 +1119,11 @@ function CustomersView({
     if (customer.deletedAt) return false;
     const query = filter.trim().toLowerCase();
     if (!query) return true;
-    return customer.name.toLowerCase().includes(query) || (!customer.noCpf && customer.cpf.includes(normalizeCpf(query))) || customer.phone.includes(normalizePhone(query));
+    return (
+      customer.name.toLowerCase().includes(query) ||
+      (!customer.noCpf && normalizeCpf(customer.cpf).includes(normalizeCpf(query))) ||
+      customer.phone.includes(normalizePhone(query))
+    );
   });
 
   if (selectedCustomer) {
@@ -2380,6 +2396,7 @@ function CustomerFlowSheet({
   const [draft, patchDraft, resetDraft] = useDraftState("tf-customer-flow", initial);
   const [feedback, setFeedback] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
 
   function handleCpf(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -2411,6 +2428,20 @@ function CustomerFlowSheet({
 
   function handleProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving || !state) return;
+    const cpfDigits = normalizeCpf(String(draft.cpf));
+    if (!draft.noCpf && cpfDigits) {
+      const already = findCustomerByCpf(state, cpfDigits);
+      if (already) {
+        resetDraft();
+        setErrors({});
+        onSelectCustomer(already.id);
+        onOpenChange(false);
+        toast.success("Cliente já cadastrado — abrindo ficha.");
+        return;
+      }
+    }
+    setSaving(true);
     try {
       const result = createOrUpdateCustomer({
         noCpf: Boolean(draft.noCpf),
@@ -2426,10 +2457,12 @@ function CustomerFlowSheet({
       setErrors({});
       onSelectCustomer(result.customer.id);
       onOpenChange(false);
-      toast.success(result.created ? "Cliente cadastrado." : "Cliente atualizado.");
+      toast.success(result.created ? "Cliente cadastrado." : "Cliente já existia — dados atualizados.");
     } catch (error) {
       setErrors(fieldErrors(error));
       setFeedback(errorMessage(error));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -2516,8 +2549,8 @@ function CustomerFlowSheet({
                 </Field>
               </div>
               {feedback ? <p className="text-sm font-semibold text-rose-600">{feedback}</p> : null}
-              <Button type="submit" className="w-full">
-                Salvar cliente
+              <Button type="submit" className="w-full" disabled={saving}>
+                {saving ? "Salvando…" : "Salvar cliente"}
               </Button>
             </form>
           )}
@@ -2920,6 +2953,7 @@ function OrderFlowSheet({
   const [draft, setDraft] = useState<OrderFlowDraft>(() => createOrderFlowDraft(customerId));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState("");
+  const [savingCustomer, setSavingCustomer] = useState(false);
 
   const patchDraft = useCallback((patch: Partial<OrderFlowDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
@@ -3001,8 +3035,22 @@ function OrderFlowSheet({
 
   function handleProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (savingCustomer) return;
+    const cpfDigits = normalizeCpf(String(draft.cpf));
+    if (!draft.noCpf && cpfDigits) {
+      const already = findCustomerByCpf(currentState, cpfDigits);
+      if (already) {
+        setErrors({});
+        setFeedback("");
+        patchDraft({ customerId: already.id, cpf: cpfDigits, step: "plate" });
+        toast.success("Cliente já cadastrado — seguindo para a placa.");
+        return;
+      }
+    }
+    setSavingCustomer(true);
     try {
       const result = createOrUpdateCustomer({
+        customerId: String(draft.customerId) || undefined,
         noCpf: Boolean(draft.noCpf),
         cpf: String(draft.cpf),
         name: String(draft.name),
@@ -3015,10 +3063,12 @@ function OrderFlowSheet({
       setErrors({});
       setFeedback("");
       patchDraft({ customerId: result.customer.id, step: "plate" });
-      toast.success(result.created ? "Cliente cadastrado." : "Cliente atualizado.");
+      toast.success(result.created ? "Cliente cadastrado." : "Cliente já existia — dados atualizados.");
     } catch (error) {
       setErrors(fieldErrors(error));
       setFeedback(errorMessage(error));
+    } finally {
+      setSavingCustomer(false);
     }
   }
 
@@ -3255,8 +3305,8 @@ function OrderFlowSheet({
                 </Field>
               </div>
               {feedback ? <p className="text-sm font-semibold text-rose-600">{feedback}</p> : null}
-              <Button type="submit" className="w-full">
-                Continuar para placa
+              <Button type="submit" className="w-full" disabled={savingCustomer}>
+                {savingCustomer ? "Salvando…" : "Continuar para placa"}
               </Button>
             </form>
           ) : null}

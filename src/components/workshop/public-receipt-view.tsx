@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
-import { CheckCircle2, ShieldCheck, XCircle } from "lucide-react";
+import { CheckCircle2, Lock, ShieldCheck, XCircle } from "lucide-react";
 import { formatCurrency, formatDateTime, formatPhone } from "@/lib/workshop/format";
 import type { PublicReceiptNotFound, PublicReceiptVerification } from "@/lib/workshop/document-verify";
 
@@ -74,6 +74,14 @@ export function PublicReceiptView({ token }: { token: string }) {
               <CheckCircle2 className="size-4" />
               <span className="font-semibold">Registro homologado no sistema da oficina</span>
             </div>
+            <div className="flex gap-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-700">
+              <Lock className="mt-0.5 size-4 shrink-0 text-zinc-500" />
+              <p className="leading-relaxed">
+                Esta página é <strong className="font-semibold text-zinc-900">somente consulta</strong>: confirma os dados
+                do comprovante. Não abre o painel da oficina, não permite login e não dá acesso a alterar ordens de
+                serviço — apenas quem tem credencial da mecânica entra no sistema interno.
+              </p>
+            </div>
             <div className="grid gap-2 rounded-xl bg-zinc-50 p-3 text-xs">
               <Row label="Oficina" value={receipt.companyName} />
               <Row label="Telefone" value={formatPhone(receipt.companyPhone)} />
@@ -126,8 +134,8 @@ export function PublicReceiptView({ token }: { token: string }) {
             </div>
 
             <p className="text-[11px] leading-relaxed text-zinc-500">
-              Código: {receipt.publicToken}. Este link confirma que a ordem de serviço foi registrada digitalmente pela
-              oficina. Guarde este comprovante para sua segurança.
+              Código único de verificação (não compartilhe em redes públicas). Este link só exibe este comprovante e
+              não substitui o acesso interno da oficina.
             </p>
           </div>
         </section>

@@ -639,6 +639,42 @@ set company_id = excluded.company_id,
     active = excluded.active,
     updated_at = now();
 
+insert into public.employees(id, company_id, name, role, phone, active)
+values (
+  '00000000-0000-4000-8000-000000000012',
+  '00000000-0000-4000-8000-000000000001',
+  'Acesso Cliente',
+  'attendant',
+  null,
+  true
+)
+on conflict (id) do update
+set company_id = excluded.company_id,
+    name = excluded.name,
+    role = excluded.role,
+    active = excluded.active,
+    updated_at = now();
+
+insert into public.app_users(id, company_id, employee_id, username, display_name, password_hash, role, active)
+values (
+  '00000000-0000-4000-8000-000000000022',
+  '00000000-0000-4000-8000-000000000001',
+  '00000000-0000-4000-8000-000000000012',
+  'totalflex1',
+  'Acesso Cliente',
+  crypt('@totalflex1', gen_salt('bf')),
+  'attendant',
+  true
+)
+on conflict (username) do update
+set company_id = excluded.company_id,
+    employee_id = excluded.employee_id,
+    display_name = excluded.display_name,
+    password_hash = excluded.password_hash,
+    role = excluded.role,
+    active = excluded.active,
+    updated_at = now();
+
 do $$
 declare
   v_now text := to_char((now() at time zone 'utc'), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
@@ -751,6 +787,32 @@ begin
   );
   create unique index if not exists plate_memories_company_plate_unique
     on public.plate_memories(company_id, plate);
+
+  insert into public.employees(id, company_id, name, role, phone, active)
+  values (
+    '00000000-0000-4000-8000-000000000012',
+    '00000000-0000-4000-8000-000000000001',
+    'Acesso Cliente',
+    'attendant',
+    null,
+    true
+  )
+  on conflict (id) do update
+  set name = excluded.name, role = excluded.role, active = excluded.active, updated_at = now();
+
+  insert into public.app_users(id, company_id, employee_id, username, display_name, password_hash, role, active)
+  values (
+    '00000000-0000-4000-8000-000000000022',
+    '00000000-0000-4000-8000-000000000001',
+    '00000000-0000-4000-8000-000000000012',
+    'totalflex1',
+    'Acesso Cliente',
+    crypt('@totalflex1', gen_salt('bf')),
+    'attendant',
+    true
+  )
+  on conflict (username) do update
+  set password_hash = excluded.password_hash, active = excluded.active, updated_at = now();
 
   return jsonb_build_object('ok', true);
 exception when others then

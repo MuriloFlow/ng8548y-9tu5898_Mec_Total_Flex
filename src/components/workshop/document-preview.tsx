@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
-import { Download, FileText, Printer, QrCode, Share2 } from "lucide-react";
+import { Download, FileText, Printer, Share2 } from "lucide-react";
 import { jsPDF } from "jspdf";
 import { QRCodeCanvas } from "qrcode.react";
 import { toast } from "sonner";
@@ -43,8 +43,11 @@ const MARGIN_R = 10;
 const MARGIN_TOP = 8;
 const MARGIN_BOTTOM = 12;
 const CONTENT_BOTTOM = PAGE_H - MARGIN_BOTTOM;
-/** Altura total do bloco superior na 1ª página (antes da tabela). */
-const FIRST_PAGE_HEADER_END = 118;
+/** Faixa verde + grade cliente (1ª página) — manter alinhado com `drawDocumentHeader`. */
+const HOMOLOG_BAND_H = 30;
+const CUSTOMER_GRID_H = 30;
+const FIRST_PAGE_HEADER_END =
+  MARGIN_TOP + 40 + 7 + 5 + HOMOLOG_BAND_H + 3 + CUSTOMER_GRID_H + 3;
 
 type DocumentMeta = OrderDocumentMeta;
 
@@ -114,11 +117,24 @@ function drawHomologationBand(
   docLabel: string,
   qrDataUrl?: string,
 ) {
-  const bandH = 22;
+  const bandH = HOMOLOG_BAND_H;
+  const qrColW = 40;
+  const qrColX = 200 - qrColW - MARGIN_R;
+  const textMaxW = qrColX - MARGIN_L - 6;
+  const qrSize = 20;
+  const qrPadW = 26;
+  const qrPadH = 24;
+  const qrPadX = qrColX + (qrColW - qrPadW) / 2;
+  const qrPadY = y + (bandH - qrPadH) / 2;
+
   pdf.setFillColor(236, 253, 245);
   pdf.setDrawColor(16, 185, 129);
   pdf.setLineWidth(0.35);
-  pdf.roundedRect(MARGIN_L, y, 190, bandH, 1.5, 1.5, "FD");
+  pdf.roundedRect(MARGIN_L, y, PAGE_W - MARGIN_L - MARGIN_R, bandH, 1.5, 1.5, "FD");
+  pdf.setDrawColor(16, 185, 129);
+  pdf.setLineWidth(0.25);
+  pdf.line(qrColX - 1, y + 1.5, qrColX - 1, y + bandH - 1.5);
+
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(8.5);
   pdf.setTextColor(6, 95, 70);
@@ -130,27 +146,32 @@ function drawHomologationBand(
     `Registro homologado em ${formatDateTime(meta.firstRegisteredAt)} · Status: ${ORDER_STATUS_LABEL[order.status]}`,
     MARGIN_L + 3,
     y + 10,
-    { maxWidth: 118 },
+    { maxWidth: textMaxW },
   );
   const reissue =
     meta.version > 1 && meta.issuedAt !== meta.firstRegisteredAt
       ? ` · Reemissão v${meta.version} em ${formatDateTime(meta.issuedAt)}`
       : "";
   pdf.text(`OS aberta em ${formatDateTime(order.createdAt)} · Resp.: ${mechanicName}${reissue}`, MARGIN_L + 3, y + 14.5, {
-    maxWidth: 118,
+    maxWidth: textMaxW,
   });
   pdf.setFontSize(6.5);
-  pdf.text("Escaneie o QR para validar o comprovante online.", MARGIN_L + 3, y + 18.5, { maxWidth: 118 });
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(7);
-  pdf.setTextColor(6, 95, 70);
-  pdf.text(`v${meta.version}`, 152, y + 6);
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(6);
-  pdf.setTextColor(82, 82, 91);
-  const tokenShort = meta.publicToken.length > 18 ? `${meta.publicToken.slice(0, 18)}…` : meta.publicToken;
-  pdf.text(`Cód. ${tokenShort}`, 152, y + 10, { maxWidth: 34 });
-  if (qrDataUrl) addRasterImage(pdf, qrDataUrl, 168, y + 2, 20, 20);
+  pdf.text("Validação somente leitura — não dá acesso ao sistema da oficina.", MARGIN_L + 3, y + 19, { maxWidth: textMaxW });
+  pdf.text(`Versão v${meta.version}`, MARGIN_L + 3, y + 23.5, { maxWidth: textMaxW });
+
+  if (qrDataUrl) {
+    pdf.setFillColor(255, 255, 255);
+    pdf.setDrawColor(16, 185, 129);
+    pdf.setLineWidth(0.2);
+    pdf.roundedRect(qrPadX, qrPadY, qrPadW, qrPadH, 1.2, 1.2, "FD");
+    const qrX = qrPadX + (qrPadW - qrSize) / 2;
+    const qrY = qrPadY + (qrPadH - qrSize) / 2;
+    addRasterImage(pdf, qrDataUrl, qrX, qrY, qrSize, qrSize);
+    pdf.setFontSize(5.5);
+    pdf.setTextColor(82, 82, 91);
+    pdf.text("Validar", qrColX + qrColW / 2, y + bandH - 2.5, { align: "center" });
+  }
+
   pdf.setTextColor(0, 0, 0);
   return y + bandH;
 }
@@ -162,7 +183,7 @@ function drawCustomerVehicleGrid(
   vehicle: ReturnType<typeof getVehicle>,
   order: ServiceOrder,
 ) {
-  const boxH = 30;
+  const boxH = CUSTOMER_GRID_H;
   pdf.setDrawColor(212, 212, 216);
   pdf.setLineWidth(0.25);
   pdf.roundedRect(MARGIN_L, y, 190, boxH, 1.5, 1.5);
@@ -247,9 +268,9 @@ function drawDocumentHeader(
       DOCUMENT_TYPE_LABEL[type],
       qrDataUrl,
     );
-    drawCustomerVehicleGrid(pdf, afterCert + 3, customer, vehicle, order);
+    const gridBottom = drawCustomerVehicleGrid(pdf, afterCert + 3, customer, vehicle, order);
 
-    return FIRST_PAGE_HEADER_END;
+    return gridBottom + 3;
   }
 
   pdf.setDrawColor(200, 200, 200);
@@ -587,22 +608,26 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
             </div>
           </div>
 
-          <div className="my-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-950">
-            <p className="font-bold uppercase tracking-wide text-emerald-800">Certificado de registro digital</p>
-            <p className="mt-1">
-              Registro homologado em {formatDateTime(docMeta.firstRegisteredAt)} · OS {order.number} · Status{" "}
-              {ORDER_STATUS_LABEL[order.status]}
-            </p>
-            {docMeta.version > 1 && docMeta.issuedAt !== docMeta.firstRegisteredAt ? (
-              <p className="mt-0.5 text-emerald-900/80">
-                Reemissão v{docMeta.version} em {formatDateTime(docMeta.issuedAt)}
+          <div className="my-3 flex gap-2 overflow-hidden rounded-lg border border-emerald-200 bg-emerald-50 text-[11px] leading-relaxed text-emerald-950">
+            <div className="min-w-0 flex-1 px-3 py-2.5">
+              <p className="font-bold uppercase tracking-wide text-emerald-800">Certificado de registro digital</p>
+              <p className="mt-1">
+                Registro homologado em {formatDateTime(docMeta.firstRegisteredAt)} · OS {order.number} · Status{" "}
+                {ORDER_STATUS_LABEL[order.status]}
               </p>
-            ) : null}
-            <p className="mt-0.5 text-emerald-800/90">
-              <a href={publicUrl} target="_blank" rel="noreferrer" className="font-semibold underline">
-                Verificar comprovante online
-              </a>
-            </p>
+              {docMeta.version > 1 && docMeta.issuedAt !== docMeta.firstRegisteredAt ? (
+                <p className="mt-0.5 text-emerald-900/80">
+                  Reemissão v{docMeta.version} em {formatDateTime(docMeta.issuedAt)}
+                </p>
+              ) : null}
+              <p className="mt-1 text-[10px] text-emerald-800/90">Validação somente leitura — não abre o painel da oficina.</p>
+            </div>
+            <div className="flex w-[88px] shrink-0 flex-col items-center justify-center border-l border-emerald-200 bg-white px-1.5 py-2">
+              <div className="flex size-[52px] items-center justify-center rounded-md border border-emerald-200 bg-white">
+                <QRCodeCanvas value={publicUrl} size={48} level="M" includeMargin={false} />
+              </div>
+              <span className="mt-1 text-[9px] font-medium text-zinc-500">Validar</span>
+            </div>
           </div>
 
           <div className="grid gap-0 overflow-hidden rounded-lg border border-zinc-300 text-xs">
@@ -674,7 +699,7 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
               <p className="text-sm font-bold">Observação</p>
               <p className="mt-2 min-h-16 text-xs leading-5">{order.customerNotes || order.diagnosis || "Sem observações públicas."}</p>
             </div>
-            <div className="overflow-hidden rounded border border-zinc-950 text-xs">
+            <div className="overflow-hidden rounded border border-zinc-950 text-xs self-start">
               <div className="grid grid-cols-2 border-b border-zinc-950">
                 <strong className="px-2 py-2">Total Peças</strong>
                 <span className="border-l border-zinc-950 px-2 py-2 text-right">{formatCurrency(payload.totals.subtotalParts)}</span>
@@ -721,12 +746,6 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
               {type === "fiscal_receipt" ? (
                 <p className="font-semibold text-amber-700">NF-e/NFS-e válida depende de provedor fiscal autorizado.</p>
               ) : null}
-            </div>
-            <div className="grid place-items-center gap-1">
-              <QRCodeCanvas value={publicUrl} size={62} />
-              <span className="flex items-center gap-1 text-[10px] text-zinc-500">
-                <QrCode className="size-3" /> consulta
-              </span>
             </div>
           </div>
         </div>

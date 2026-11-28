@@ -100,7 +100,27 @@ export function getVehiclesForCustomer(state: WorkshopState, customerId: string)
 export function findCustomerByCpf(state: WorkshopState, cpf: string) {
   const normalized = normalizeCpf(cpf);
   if (!normalized) return undefined;
-  return state.customers.find((customer) => !customer.noCpf && customer.cpf === normalized && !customer.deletedAt);
+  return state.customers.find(
+    (customer) => !customer.noCpf && !customer.deletedAt && normalizeCpf(customer.cpf) === normalized,
+  );
+}
+
+/** Evita cadastro duplicado sem CPF quando nome e telefone batem. */
+export function findCustomerByPhoneAndName(state: WorkshopState, phone: string, name: string) {
+  const phoneNorm = normalizePhone(phone);
+  const nameNorm = name.trim().toLowerCase();
+  if (phoneNorm.length < 10 || nameNorm.length < 3) return undefined;
+
+  const matches = state.customers.filter(
+    (customer) =>
+      !customer.deletedAt &&
+      customer.noCpf &&
+      normalizePhone(customer.phone) === phoneNorm &&
+      customer.name.trim().toLowerCase() === nameNorm,
+  );
+  if (!matches.length) return undefined;
+  if (matches.length === 1) return matches[0];
+  return pickCustomerWithLatestOrder(state, matches);
 }
 
 export function findVehicleByPlate(state: WorkshopState, plate: string) {

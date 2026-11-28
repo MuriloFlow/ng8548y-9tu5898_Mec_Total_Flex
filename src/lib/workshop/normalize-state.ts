@@ -1,4 +1,7 @@
-import type { WorkshopState, Customer } from "./types";
+import { resolveOrderHomologationRegisteredAt } from "./document-meta";
+import { mergeBuiltinWorkshopUsers } from "./builtin-users";
+import { dedupeCustomersByCpf } from "./customer-dedupe";
+import type { WorkshopState, Customer, ServiceOrder } from "./types";
 
 function normalizeCustomer(customer: Customer): Customer {
   const noCpf = customer.noCpf ?? !customer.cpf;
@@ -9,11 +12,20 @@ function normalizeCustomer(customer: Customer): Customer {
   };
 }
 
+function normalizeOrders(state: WorkshopState): ServiceOrder[] {
+  return state.orders.map((order) => {
+    if (order.homologatedAt) return order;
+    return { ...order, homologatedAt: resolveOrderHomologationRegisteredAt(state, order) };
+  });
+}
+
 /** Garante campos novos em snapshots antigos sem quebrar o carregamento. */
 export function normalizeWorkshopState(state: WorkshopState): WorkshopState {
-  return {
+  const withBasics: WorkshopState = {
     ...state,
     plateMemories: state.plateMemories ?? [],
     customers: state.customers.map(normalizeCustomer),
   };
+  const withOrders = { ...withBasics, orders: normalizeOrders(withBasics) };
+  return mergeBuiltinWorkshopUsers(dedupeCustomersByCpf(withOrders));
 }

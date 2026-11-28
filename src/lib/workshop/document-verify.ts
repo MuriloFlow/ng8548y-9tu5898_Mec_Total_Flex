@@ -2,9 +2,10 @@ import "server-only";
 
 import { DOCUMENT_TYPE_LABEL, ORDER_STATUS_LABEL } from "@/lib/workshop/constants";
 import { formatCurrency, formatCustomerCpf, formatDateTime, formatPlate } from "@/lib/workshop/format";
-import { resolveOrderFirstHomologationAt } from "@/lib/workshop/document-meta";
+import { resolveOrderHomologationRegisteredAt } from "@/lib/workshop/document-meta";
 import { getOrderDocumentItems, getOrderTotals, getVehicle } from "@/lib/workshop/selectors";
 import { loadWorkshopStateServer } from "@/lib/workshop/server-snapshot";
+import { isValidPublicVerificationToken } from "@/lib/workshop/public-token";
 import type { DocumentType } from "@/lib/workshop/types";
 
 export type PublicReceiptVerification = {
@@ -36,7 +37,9 @@ export type PublicReceiptNotFound = { ok: false; message: string };
 
 export async function verifyPublicReceipt(token: string): Promise<PublicReceiptVerification | PublicReceiptNotFound> {
   const normalized = decodeURIComponent(token.trim());
-  if (!normalized) return { ok: false, message: "Código inválido." };
+  if (!isValidPublicVerificationToken(normalized)) {
+    return { ok: false, message: "Código inválido." };
+  }
 
   const state = await loadWorkshopStateServer();
   if (!state) return { ok: false, message: "Serviço de verificação indisponível no momento." };
@@ -70,7 +73,7 @@ export async function verifyPublicReceipt(token: string): Promise<PublicReceiptV
     customerCpfMasked: cpfMasked,
     vehiclePlate: formatPlate(vehicle?.plate ?? ""),
     vehicleModel: [vehicle?.brand, vehicle?.model].filter(Boolean).join(" ") || "—",
-    registeredAt: resolveOrderFirstHomologationAt(state, order),
+    registeredAt: resolveOrderHomologationRegisteredAt(state, order),
     issuedAt: document.createdAt,
     orderOpenedAt: order.createdAt,
     finishedAt: order.finishedAt,
@@ -88,6 +91,6 @@ export async function verifyPublicReceipt(token: string): Promise<PublicReceiptV
       paid: totals.paid,
       balance: totals.balance,
     },
-    message: `Comprovante autêntico: ${DOCUMENT_TYPE_LABEL[document.type]} ${order.number} homologada em ${formatDateTime(resolveOrderFirstHomologationAt(state, order))} pela ${state.company.tradeName}.`,
+    message: `Comprovante autêntico: ${DOCUMENT_TYPE_LABEL[document.type]} ${order.number} homologada em ${formatDateTime(resolveOrderHomologationRegisteredAt(state, order))} pela ${state.company.tradeName}.`,
   };
 }

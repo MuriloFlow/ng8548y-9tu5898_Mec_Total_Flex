@@ -11,6 +11,8 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
   return NextResponse.json(result, {
     headers: {
       "Cache-Control": "no-store, no-cache, must-revalidate",
+      "X-Robots-Tag": "noindex, nofollow",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

@@ -164,6 +164,8 @@ export type ServiceOrder = {
   approvedQuoteRevisionId?: string;
   idempotencyKey?: string;
   version: number;
+  /** Momento da abertura homologada da OS (imutável após criação / 1º serviço). */
+  homologatedAt?: string;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string;

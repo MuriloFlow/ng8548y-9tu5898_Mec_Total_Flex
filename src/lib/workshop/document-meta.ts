@@ -1,7 +1,7 @@
-import type { DocumentType, ServiceOrder, WorkshopState } from "./types";
+import type { AuditEvent, DocumentType, OrderItem, ServiceOrder, WorkshopState } from "./types";
 
 export type OrderDocumentMeta = {
-  /** Data do primeiro registro homologado (não muda em reimpressões). */
+  /** Data do primeiro registro operacional (OS / 1º serviço) — não muda ao baixar PDF. */
   firstRegisteredAt: string;
   /** Data da versão atual do documento exibida no PDF. */
   issuedAt: string;
@@ -16,30 +16,64 @@ function listGeneratedDocuments(state: WorkshopState, orderId: string, type: Doc
   );
 }
 
+function earliestTimestamp(values: string[]): string | undefined {
+  if (!values.length) return undefined;
+  return values.reduce((min, value) => (value < min ? value : min));
+}
+
+function orderItemFromAudit(state: WorkshopState, event: AuditEvent): OrderItem | undefined {
+  const after = event.after as OrderItem | undefined;
+  if (after?.orderId) return after;
+  return state.orderItems.find((item) => item.id === event.entityId);
+}
+
+/** Data real de homologação: abertura da OS, 1º serviço na lista ou log — nunca reimpressão de PDF. */
+export function resolveOrderHomologationRegisteredAt(state: WorkshopState, order: ServiceOrder): string {
+  if (order.homologatedAt) return order.homologatedAt;
+
+  const itemTimes = state.orderItems
+    .filter((item) => item.orderId === order.id)
+    .map((item) => item.createdAt);
+
+  const auditTimes = state.auditEvents
+    .filter((event) => {
+      if (event.entityType === "order" && event.entityId === order.id && event.action === "created") return true;
+      if (event.entityType === "order_item" && event.action === "created") {
+        const item = orderItemFromAudit(state, event);
+        return item?.orderId === order.id;
+      }
+      return false;
+    })
+    .map((event) => event.occurredAt);
+
+  return (
+    earliestTimestamp([order.createdAt, ...itemTimes, ...auditTimes]) ??
+    order.createdAt
+  );
+}
+
 export function resolveOrderDocumentMeta(
   state: WorkshopState,
   order: ServiceOrder,
   type: DocumentType,
 ): OrderDocumentMeta {
   const docs = listGeneratedDocuments(state, order.id, type);
-
-  const fallback = order.finishedAt ?? order.createdAt;
+  const homologationAt = resolveOrderHomologationRegisteredAt(state, order);
 
   if (!docs.length) {
     return {
-      firstRegisteredAt: fallback,
-      issuedAt: fallback,
+      firstRegisteredAt: homologationAt,
+      issuedAt: homologationAt,
       publicToken: `${order.number.toLowerCase()}-registro`,
       version: 1,
       documentId: order.id,
     };
   }
 
-  const first = docs.reduce((oldest, doc) => (doc.createdAt < oldest.createdAt ? doc : oldest));
   const latest = docs.reduce((newest, doc) => (doc.createdAt > newest.createdAt ? doc : newest));
 
   return {
-    firstRegisteredAt: first.createdAt,
+    firstRegisteredAt: homologationAt,
     issuedAt: latest.createdAt,
     publicToken: latest.publicToken,
     version: latest.version,
@@ -47,9 +81,7 @@ export function resolveOrderDocumentMeta(
   };
 }
 
-/** Primeira homologação de qualquer documento desta OS (todas as versões). */
+/** @deprecated use resolveOrderHomologationRegisteredAt */
 export function resolveOrderFirstHomologationAt(state: WorkshopState, order: ServiceOrder) {
-  const docs = state.documents.filter((doc) => doc.orderId === order.id && doc.status === "generated");
-  if (!docs.length) return order.finishedAt ?? order.createdAt;
-  return docs.reduce((oldest, doc) => (doc.createdAt < oldest ? doc.createdAt : oldest), docs[0].createdAt);
+  return resolveOrderHomologationRegisteredAt(state, order);
 }

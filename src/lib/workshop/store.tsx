@@ -11,7 +11,8 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { ORDER_STATUS_SEQUENCE } from "./constants";
-import { newId, normalizePlate } from "./format";
+import { newId, normalizeCpf, normalizePlate } from "./format";
+import { buildPublicDocumentToken } from "./public-token";
 import { hasPermission, type Permission } from "./permissions";
 import { createSeedState } from "./seed";
 import { normalizeWorkshopState } from "./normalize-state";
@@ -19,6 +20,7 @@ import { localImageForCategory } from "./vehicle-image";
 import {
   calculateItemsTotals,
   findCustomerByCpf,
+  findCustomerByPhoneAndName,
   findVehicleByPlate,
   getOrderItems,
   getOrderPayments,
@@ -460,9 +462,10 @@ async function loadStateFromSupabaseUntilReady(isActive: () => boolean = () => t
 
 function setWorkshopState(nextState: WorkshopState, options?: { syncImmediately?: boolean }) {
   const current = getClientSnapshot();
-  saveSessionBackup(nextState);
-  setWorkshopSnapshot({ ...current, state: nextState, ready: true });
-  scheduleSync(nextState, options?.syncImmediately ?? false);
+  const normalized = normalizeWorkshopState(nextState);
+  saveSessionBackup(normalized);
+  setWorkshopSnapshot({ ...current, state: normalized, ready: true });
+  scheduleSync(normalized, options?.syncImmediately ?? false);
 }
 
 function setAuthenticatedUser(userId: string | null) {
@@ -659,17 +662,18 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
 
   const commit = useCallback(
     <T,>(producer: (draft: WorkshopState, userId: string) => T, options?: { syncImmediately?: boolean }) => {
-      if (!state) throw new Error("Base de dados ainda não carregada.");
-      const userId = currentUser?.id ?? state.users[0]?.id;
+      const live = getClientSnapshot().state;
+      if (!live) throw new Error("Base de dados ainda não carregada.");
+      const userId = currentUser?.id ?? live.users[0]?.id;
       if (!userId) throw new Error("Usuario nao identificado.");
 
-      const draft = cloneState(state);
+      const draft = cloneState(live);
       const result = producer(draft, userId);
       draft.updatedAt = new Date().toISOString();
       setWorkshopState(draft, options);
       return result;
     },
-    [currentUser?.id, state],
+    [currentUser?.id],
   );
 
   const login = useCallback(
@@ -765,8 +769,21 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
           const existingById = input.customerId
             ? draft.customers.find((item) => item.id === input.customerId && !item.deletedAt)
             : undefined;
-          const existing =
+          let existing =
             existingById ?? (parsed.noCpf ? undefined : findCustomerByCpf(draft, parsed.cpf));
+          if (!existing && parsed.noCpf) {
+            existing = findCustomerByPhoneAndName(draft, parsed.phone, parsed.name);
+          }
+          if (!existing && !parsed.noCpf && cpfValue) {
+            const twin = draft.customers.find(
+              (item) =>
+                !item.deletedAt &&
+                !item.noCpf &&
+                normalizeCpf(item.cpf) === cpfValue &&
+                (!input.customerId || item.id !== input.customerId),
+            );
+            if (twin) existing = twin;
+          }
           const now = new Date().toISOString();
 
           if (existing) {
@@ -1062,6 +1079,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
           internalNotes: parsed.internalNotes,
           idempotencyKey,
           version: 1,
+          homologatedAt: now,
           createdAt: now,
           updatedAt: now,
         };
@@ -1204,6 +1222,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
         const order = draft.orders.find((item) => item.id === orderId);
         if (!order) throw new Error("OS não encontrada.");
         const now = new Date().toISOString();
+        const hadItems = draft.orderItems.some((entry) => entry.orderId === orderId);
         const item: OrderItem = {
           id: newId("item"),
           orderId,
@@ -1212,6 +1231,9 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
           updatedAt: now,
         };
         draft.orderItems.push(item);
+        if (!order.homologatedAt && !hadItems) {
+          order.homologatedAt = now;
+        }
         order.status = order.status === "draft" ? "waiting_approval" : order.status;
         order.updatedAt = now;
         order.version += 1;
@@ -1401,7 +1423,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
           type,
           status: "generated",
           version,
-          publicToken: `${order.number.toLowerCase()}-${type}-${version}`.replace(/[^a-z0-9-]/g, "-"),
+          publicToken: buildPublicDocumentToken(order.number, type, version),
           total: totals.total,
           createdAt: new Date().toISOString(),
           createdBy: userId,
@@ -1485,7 +1507,7 @@ export function WorkshopProvider({ children }: { children: ReactNode }) {
           type: "service_order",
           status: "generated",
           version,
-          publicToken: `${order.number.toLowerCase()}-service_order-${version}`.replace(/[^a-z0-9-]/g, "-"),
+          publicToken: buildPublicDocumentToken(order.number, "service_order", version),
           total: totals.total,
           createdAt: now,
           createdBy: userId,
