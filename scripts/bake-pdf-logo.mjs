@@ -4,16 +4,14 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const input = path.join(root, "public/assets/logo.png");
+const input = path.join(root, "public/assets/logo-sidebar.png");
 const output = path.join(root, "public/assets/logo-pdf.png");
 const embeddedTs = path.join(root, "src/lib/workshop/logo-pdf-data.ts");
 
-const logo = sharp(input).ensureAlpha();
-
-// Arte clara em fundo escuro → inverte para impressão em papel branco
-const inkLogo = await logo
+// Logo preta em PNG transparente — compõe em fundo branco para o PDF
+const inkLogo = await sharp(input)
+  .ensureAlpha()
   .resize(480, 110, { fit: "inside", withoutEnlargement: false })
-  .negate({ alpha: false })
   .png()
   .toBuffer();
 

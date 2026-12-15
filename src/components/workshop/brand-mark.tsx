@@ -63,7 +63,7 @@ export function BrandMark({
 export function BrandLogoInline({ className = "" }: { className?: string }) {
   return (
     <NextImage
-      src="/assets/logo.png"
+      src="/assets/logo-sidebar.png"
       alt="Total Flex"
       width={220}
       height={110}
