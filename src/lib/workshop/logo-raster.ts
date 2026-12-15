@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { LOGO_PDF_DATA_URL } from "@/lib/workshop/logo-pdf-data";
 
 const LOGO_PNG_SRC = "/assets/logo.png";
+const LOGO_PDF_SRC = "/assets/logo-pdf.png";
 const LOGO_SVG_SRC = "/assets/logo.svg";
 const RASTER_WIDTH = 460;
 const RASTER_HEIGHT = 260;
@@ -125,12 +127,21 @@ export function loadLogoPngDataUrl(): Promise<string> {
   return pendingPng;
 }
 
-/** Logo rasterizada em fundo escuro — visível no cabeçalho branco do PDF. */
+/** PNG estático para PDF/impressão em papel branco (`scripts/bake-pdf-logo.mjs`). */
 export function loadDocumentLogoPngDataUrl(): Promise<string> {
   if (cachedDocumentPng) return Promise.resolve(cachedDocumentPng);
   if (pendingDocumentPng) return pendingDocumentPng;
 
-  pendingDocumentPng = resolveLogoRaster("dark")
+  pendingDocumentPng = (async () => {
+    if (LOGO_PDF_DATA_URL.startsWith("data:image/png") || LOGO_PDF_DATA_URL.startsWith("data:image/jpeg")) {
+      return LOGO_PDF_DATA_URL;
+    }
+    const baked = await fetchAssetDataUrl(LOGO_PDF_SRC);
+    if (baked.startsWith("data:image/png") || baked.startsWith("data:image/jpeg")) {
+      return baked;
+    }
+    return resolveLogoRaster("dark");
+  })()
     .then((dataUrl) => {
       cachedDocumentPng = dataUrl;
       return dataUrl;

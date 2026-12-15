@@ -92,8 +92,7 @@ function addRasterImage(
   }
 }
 
-export async function resolveDocumentLogoDataUrl(logoDataUrl?: string) {
-  if (logoDataUrl?.startsWith("data:image/")) return logoDataUrl;
+export async function resolveDocumentLogoDataUrl() {
   return loadDocumentLogoPngDataUrl();
 }
 
@@ -222,15 +221,11 @@ function drawDocumentHeader(
     pdf.setLineWidth(0.35);
     pdf.roundedRect(MARGIN_L, MARGIN_TOP, 190, companyBoxH, 2, 2);
     pdf.setFont("helvetica", "bold");
-  const logoX = MARGIN_L + 4;
-    const logoY = MARGIN_TOP + 3;
-    const logoW = 64;
-    const logoH = 30;
-    if (logoDataUrl) {
-      pdf.setFillColor(9, 9, 11);
-      pdf.roundedRect(logoX, logoY, logoW, logoH, 1.2, 1.2, "F");
-    }
-    const hasLogo = addRasterImage(pdf, logoDataUrl, logoX + 1, logoY + 1, logoW - 2, logoH - 2);
+    const logoX = MARGIN_L + 4;
+    const logoY = MARGIN_TOP + 5;
+    const logoW = 70;
+    const logoH = 28;
+    const hasLogo = addRasterImage(pdf, logoDataUrl, logoX, logoY, logoW, logoH);
     if (!hasLogo) {
       pdf.setFontSize(10);
       pdf.setFont("helvetica", "normal");
@@ -597,7 +592,7 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
           <div className="grid grid-cols-[1fr_auto] gap-3 border-b-2 border-zinc-950 pb-3">
             <div>
               <Image
-                src="/assets/logo.png"
+                src="/assets/logo-pdf.png"
                 alt="Auto Mecânica Total Flex"
                 width={220}
                 height={110}
