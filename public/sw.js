@@ -1,6 +1,6 @@
 /* Total Flex — Service Worker (lembretes + fallback offline leve) */
 
-const SW_VERSION = "tf-v2";
+const SW_VERSION = "tf-v3";
 const OFFLINE_URL = "/offline.html";
 
 self.addEventListener("install", (event) => {

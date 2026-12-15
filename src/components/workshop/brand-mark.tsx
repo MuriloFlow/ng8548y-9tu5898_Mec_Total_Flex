@@ -1,4 +1,5 @@
 import NextImage from "next/image";
+import { LOGO_SIDEBAR_DATA_URL } from "@/lib/workshop/logo-sidebar-data";
 
 type BrandMarkProps = {
   size?: "sm" | "md" | "lg";
@@ -62,13 +63,14 @@ export function BrandMark({
 
 export function BrandLogoInline({ className = "" }: { className?: string }) {
   return (
-    <NextImage
-      src="/assets/logo-sidebar.png"
-      alt="Total Flex"
+    // eslint-disable-next-line @next/next/no-img-element -- data URL embutida no bundle (deploy/PWA)
+    <img
+      src={LOGO_SIDEBAR_DATA_URL}
+      alt="Auto Mecânica Total Flex"
       width={220}
-      height={110}
-      priority
-      className={`h-8 w-auto object-contain ${className}`}
+      height={88}
+      decoding="async"
+      className={`h-8 w-auto max-w-[200px] object-contain object-left ${className}`}
     />
   );
 }

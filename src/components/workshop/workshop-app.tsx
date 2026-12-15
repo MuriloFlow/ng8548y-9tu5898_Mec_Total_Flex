@@ -683,8 +683,11 @@ function WorkspaceShell() {
                   >
                     <UserRound className="size-[18px]" />
                   </button>
+                  <div className="shrink-0 lg:hidden">
+                    <BrandLogoInline className="h-7 max-w-[140px]" />
+                  </div>
                   <div className="min-w-0">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 lg:hidden">
+                    <p className="hidden text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400 lg:block">
                       Total Flex
                     </p>
                     <h1 className="truncate text-[22px] font-semibold leading-tight tracking-[-0.025em]">

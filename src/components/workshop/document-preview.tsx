@@ -92,7 +92,8 @@ function addRasterImage(
   }
 }
 
-export async function resolveDocumentLogoDataUrl() {
+export async function resolveDocumentLogoDataUrl(_logoDataUrl?: string) {
+  void _logoDataUrl;
   return loadDocumentLogoPngDataUrl();
 }
 
