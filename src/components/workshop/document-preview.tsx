@@ -17,7 +17,7 @@ import {
   formatPlate,
   newId,
 } from "@/lib/workshop/format";
-import { loadLogoPngDataUrl, useLogoPngDataUrl } from "@/lib/workshop/logo-raster";
+import { loadDocumentLogoPngDataUrl, loadLogoPngDataUrl, useLogoPngDataUrl } from "@/lib/workshop/logo-raster";
 import { buildPublicVerificationUrl, createVerificationQrDataUrl } from "@/lib/workshop/public-verification";
 import {
   getCustomer,
@@ -94,7 +94,7 @@ function addRasterImage(
 
 export async function resolveDocumentLogoDataUrl(logoDataUrl?: string) {
   if (logoDataUrl?.startsWith("data:image/")) return logoDataUrl;
-  return loadLogoPngDataUrl();
+  return loadDocumentLogoPngDataUrl();
 }
 
 type ItemRowLayout = { item: OrderItem; height: number; descLines: string[] };
@@ -152,8 +152,6 @@ function drawHomologationBand(
   pdf.text(`OS registrada em ${formatDateTime(orderOpenedAt)} · Resp.: ${mechanicName}`, MARGIN_L + 3, y + 14.5, {
     maxWidth: textMaxW,
   });
-  pdf.setFontSize(6.5);
-  pdf.text("Validação somente leitura — não dá acesso ao sistema da oficina.", MARGIN_L + 3, y + 19, { maxWidth: textMaxW });
 
   if (qrDataUrl) {
     pdf.setFillColor(255, 255, 255);
@@ -163,9 +161,6 @@ function drawHomologationBand(
     const qrX = qrPadX + (qrPadW - qrSize) / 2;
     const qrY = qrPadY + (qrPadH - qrSize) / 2;
     addRasterImage(pdf, qrDataUrl, qrX, qrY, qrSize, qrSize);
-    pdf.setFontSize(5.5);
-    pdf.setTextColor(82, 82, 91);
-    pdf.text("Validar", qrColX + qrColW / 2, y + bandH - 2.5, { align: "center" });
   }
 
   pdf.setTextColor(0, 0, 0);
@@ -227,7 +222,15 @@ function drawDocumentHeader(
     pdf.setLineWidth(0.35);
     pdf.roundedRect(MARGIN_L, MARGIN_TOP, 190, companyBoxH, 2, 2);
     pdf.setFont("helvetica", "bold");
-    const hasLogo = addRasterImage(pdf, logoDataUrl, MARGIN_L + 4, MARGIN_TOP + 3, 64, 30);
+  const logoX = MARGIN_L + 4;
+    const logoY = MARGIN_TOP + 3;
+    const logoW = 64;
+    const logoH = 30;
+    if (logoDataUrl) {
+      pdf.setFillColor(9, 9, 11);
+      pdf.roundedRect(logoX, logoY, logoW, logoH, 1.2, 1.2, "F");
+    }
+    const hasLogo = addRasterImage(pdf, logoDataUrl, logoX + 1, logoY + 1, logoW - 2, logoH - 2);
     if (!hasLogo) {
       pdf.setFontSize(10);
       pdf.setFont("helvetica", "normal");
@@ -616,13 +619,11 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
                 Registro homologado em {formatDateTime(docMeta.firstRegisteredAt)} · OS {order.number} · Status{" "}
                 {ORDER_STATUS_LABEL[order.status]}
               </p>
-              <p className="mt-1 text-[10px] text-emerald-800/90">Validação somente leitura — não abre o painel da oficina.</p>
             </div>
             <div className="flex w-[88px] shrink-0 flex-col items-center justify-center border-l border-emerald-200 bg-white px-1.5 py-2">
               <div className="flex size-[52px] items-center justify-center rounded-md border border-emerald-200 bg-white">
                 <QRCodeCanvas value={publicUrl} size={48} level="M" includeMargin={false} />
               </div>
-              <span className="mt-1 text-[9px] font-medium text-zinc-500">Validar</span>
             </div>
           </div>
 

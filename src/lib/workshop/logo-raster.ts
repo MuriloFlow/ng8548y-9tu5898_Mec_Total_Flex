@@ -9,17 +9,35 @@ const RASTER_HEIGHT = 260;
 
 let cachedPng: string | null = null;
 let pendingPng: Promise<string> | null = null;
+let cachedDocumentPng: string | null = null;
+let pendingDocumentPng: Promise<string> | null = null;
 
-function rasterizeImage(image: HTMLImageElement, withWhiteBackground: boolean) {
+type RasterBackground = "white" | "dark" | "none";
+
+function rasterizeImage(image: HTMLImageElement, background: RasterBackground) {
   const canvas = document.createElement("canvas");
-  canvas.width = withWhiteBackground ? RASTER_WIDTH : image.width || RASTER_WIDTH;
-  canvas.height = withWhiteBackground ? RASTER_HEIGHT : image.height || RASTER_HEIGHT;
+  const usePad = background !== "none";
+  canvas.width = usePad ? RASTER_WIDTH : image.width || RASTER_WIDTH;
+  canvas.height = usePad ? RASTER_HEIGHT : image.height || RASTER_HEIGHT;
 
   const context = canvas.getContext("2d");
   if (!context) return "";
 
-  if (withWhiteBackground) {
+  if (background === "white") {
     context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
+    const drawWidth = image.width * scale;
+    const drawHeight = image.height * scale;
+    context.drawImage(
+      image,
+      (canvas.width - drawWidth) / 2,
+      (canvas.height - drawHeight) / 2,
+      drawWidth,
+      drawHeight,
+    );
+  } else if (background === "dark") {
+    context.fillStyle = "#09090b";
     context.fillRect(0, 0, canvas.width, canvas.height);
     const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
     const drawWidth = image.width * scale;
@@ -70,33 +88,58 @@ async function fetchAssetDataUrl(src: string) {
   }
 }
 
-/** Carrega logo PNG oficial; se ausente, rasteriza o SVG legado. */
+async function resolveLogoRaster(background: RasterBackground) {
+  const pngImage = await loadImage(LOGO_PNG_SRC);
+  if (pngImage?.width) {
+    const dataUrl = rasterizeImage(pngImage, background);
+    if (dataUrl.startsWith("data:image/")) return dataUrl;
+  }
+
+  const pngDataUrl = await fetchAssetDataUrl(LOGO_PNG_SRC);
+  if (pngDataUrl.startsWith("data:image/png") || pngDataUrl.startsWith("data:image/jpeg")) {
+    return pngDataUrl;
+  }
+
+  const svgImage = await loadImage(LOGO_SVG_SRC);
+  if (svgImage) {
+    return rasterizeImage(svgImage, background === "none" ? "white" : background);
+  }
+
+  return "";
+}
+
+/** Carrega logo para telas claras (app). */
 export function loadLogoPngDataUrl(): Promise<string> {
   if (cachedPng) return Promise.resolve(cachedPng);
   if (pendingPng) return pendingPng;
 
-  pendingPng = (async () => {
-    const pngDataUrl = await fetchAssetDataUrl(LOGO_PNG_SRC);
-    if (pngDataUrl.startsWith("data:image/")) {
-      cachedPng = pngDataUrl;
-      return pngDataUrl;
-    }
-
-    const svgImage = await loadImage(LOGO_SVG_SRC);
-    if (svgImage) {
-      const dataUrl = rasterizeImage(svgImage, true);
-      if (dataUrl) {
-        cachedPng = dataUrl;
-        return dataUrl;
-      }
-    }
-
-    return "";
-  })().finally(() => {
-    pendingPng = null;
-  });
+  pendingPng = resolveLogoRaster("white")
+    .then((dataUrl) => {
+      cachedPng = dataUrl;
+      return dataUrl;
+    })
+    .finally(() => {
+      pendingPng = null;
+    });
 
   return pendingPng;
+}
+
+/** Logo rasterizada em fundo escuro — visível no cabeçalho branco do PDF. */
+export function loadDocumentLogoPngDataUrl(): Promise<string> {
+  if (cachedDocumentPng) return Promise.resolve(cachedDocumentPng);
+  if (pendingDocumentPng) return pendingDocumentPng;
+
+  pendingDocumentPng = resolveLogoRaster("dark")
+    .then((dataUrl) => {
+      cachedDocumentPng = dataUrl;
+      return dataUrl;
+    })
+    .finally(() => {
+      pendingDocumentPng = null;
+    });
+
+  return pendingDocumentPng;
 }
 
 export function useLogoPngDataUrl(enabled = true) {
