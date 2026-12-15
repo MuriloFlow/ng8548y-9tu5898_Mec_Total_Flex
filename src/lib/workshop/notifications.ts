@@ -162,7 +162,7 @@ export function checkAndNotifyReminders(state: WorkshopState): ReminderCheckResu
         try {
           new Notification("Total Flex — Retorno", {
             body,
-            icon: "/assets/logo.svg",
+            icon: "/assets/logo.png",
             tag: `tf-reminder-${reminder.id}`,
           });
           notifiedIds.push(reminder.id);

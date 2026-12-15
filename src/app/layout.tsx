@@ -18,10 +18,7 @@ export const metadata: Metadata = {
   applicationName: "Total Flex OS",
   manifest: "/manifest.webmanifest",
   icons: {
-    icon: [
-      { url: "/assets/logo.png", type: "image/png" },
-      { url: "/icon.svg", type: "image/svg+xml" },
-    ],
+    icon: [{ url: "/assets/logo.png", type: "image/png", sizes: "512x512" }],
     shortcut: "/assets/logo.png",
     apple: "/assets/logo.png",
   },

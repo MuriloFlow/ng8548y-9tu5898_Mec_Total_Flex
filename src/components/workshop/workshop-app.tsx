@@ -403,7 +403,7 @@ function DatabaseSkeleton({
     <main className="boot-screen relative flex min-h-dvh items-center justify-center px-6 py-10 text-zinc-950">
       <div className="relative z-10 w-full max-w-sm">
         <div className="rounded-[1.75rem] border border-white/60 bg-white/85 p-8 shadow-[0_24px_80px_-32px_rgba(0,0,0,0.28)] backdrop-blur-xl">
-          <BrandMark size="md" />
+          <BrandMark size="md" splash subtitle={false} />
 
           <div className="mt-8">
             {!isError ? (
@@ -468,7 +468,7 @@ function LoginScreen() {
     <main className="boot-screen min-h-dvh px-5 py-8 text-zinc-950">
       <div className="mx-auto grid min-h-[calc(100dvh-4rem)] w-full max-w-5xl items-center gap-10 lg:grid-cols-[1fr,400px] lg:gap-16">
         <section className="hidden flex-col justify-center lg:flex">
-          <BrandMark size="lg" subtitle={false} align="left" />
+          <BrandMark size="lg" splash subtitle={false} align="left" />
           <p className="mt-6 max-w-md text-lg leading-relaxed text-zinc-500">
             Gestão completa de ordens de serviço, clientes, veículos e pagamentos — tudo sincronizado na nuvem.
           </p>
@@ -491,7 +491,7 @@ function LoginScreen() {
         <section className="w-full">
           <div className="rounded-[1.75rem] border border-white/60 bg-white/90 p-6 shadow-[0_24px_80px_-32px_rgba(0,0,0,0.28)] backdrop-blur-xl sm:p-8">
             <div className="mb-8 lg:hidden">
-              <BrandMark size="sm" />
+              <BrandMark size="sm" splash subtitle={false} />
             </div>
 
             <form onSubmit={handleSubmit} className="relative space-y-6" autoComplete="off">

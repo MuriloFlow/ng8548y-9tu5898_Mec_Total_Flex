@@ -5,30 +5,57 @@ type BrandMarkProps = {
   subtitle?: boolean;
   align?: "center" | "left";
   className?: string;
+  /** Tela inicial / boot: só a arte da oficina, sem ícone PWA. */
+  splash?: boolean;
 };
 
 const sizes = {
-  sm: { box: "size-12", logo: "h-7", title: "text-lg", sub: "text-[10px]" },
-  md: { box: "size-16", logo: "h-9", title: "text-2xl", sub: "text-[11px]" },
-  lg: { box: "size-20", logo: "h-11", title: "text-[1.65rem]", sub: "text-xs" },
+  sm: { logoMax: "max-w-[200px]", logoH: "h-12", title: "text-lg", sub: "text-[10px]" },
+  md: { logoMax: "max-w-[260px]", logoH: "h-16", title: "text-2xl", sub: "text-[11px]" },
+  lg: { logoMax: "max-w-[320px]", logoH: "h-20", title: "text-[1.65rem]", sub: "text-xs" },
 } as const;
 
-export function BrandMark({ size = "md", subtitle = true, align = "center", className = "" }: BrandMarkProps) {
+export function BrandMark({
+  size = "md",
+  subtitle = true,
+  align = "center",
+  className = "",
+  splash = false,
+}: BrandMarkProps) {
   const s = sizes[size];
   const alignClass = align === "left" ? "items-start text-left" : "items-center text-center";
 
+  if (splash) {
+    return (
+      <div className={`flex flex-col ${alignClass} ${className}`}>
+        <NextImage
+          src="/assets/splash-logo.png"
+          alt="Auto Mecânica Total Flex"
+          width={640}
+          height={320}
+          priority
+          className={`${s.logoH} w-auto ${s.logoMax} object-contain`}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className={`flex flex-col ${alignClass} ${className}`}>
-      <div className={`grid ${s.box} place-items-center rounded-2xl bg-white shadow-[0_8px_30px_-12px_rgba(0,0,0,0.25)] ring-1 ring-black/[0.05]`}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/assets/logo.svg" alt="Total Flex" className={`${s.logo} w-auto object-contain`} />
-      </div>
-      <div className="mt-4 space-y-1">
-        {subtitle ? (
+      <NextImage
+        src="/assets/logo.png"
+        alt="Auto Mecânica Total Flex"
+        width={320}
+        height={160}
+        priority
+        className={`${s.logoH} w-auto ${s.logoMax} object-contain`}
+      />
+      {subtitle ? (
+        <div className="mt-4 space-y-1">
           <p className={`${s.sub} font-semibold uppercase tracking-[0.28em] text-zinc-400`}>Auto Mecânica</p>
-        ) : null}
-        <p className={`${s.title} font-semibold tracking-[-0.03em] text-zinc-900`}>Total Flex</p>
-      </div>
+          <p className={`${s.title} font-semibold tracking-[-0.03em] text-zinc-900`}>Total Flex</p>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -36,10 +63,10 @@ export function BrandMark({ size = "md", subtitle = true, align = "center", clas
 export function BrandLogoInline({ className = "" }: { className?: string }) {
   return (
     <NextImage
-      src="/assets/logo.svg"
+      src="/assets/logo.png"
       alt="Total Flex"
-      width={160}
-      height={48}
+      width={220}
+      height={110}
       priority
       className={`h-8 w-auto object-contain ${className}`}
     />

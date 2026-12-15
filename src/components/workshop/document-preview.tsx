@@ -149,16 +149,11 @@ function drawHomologationBand(
     y + 10,
     { maxWidth: textMaxW },
   );
-  const reissue =
-    meta.version > 1 && meta.issuedAt !== meta.firstRegisteredAt
-      ? ` · Reemissão v${meta.version} em ${formatDateTime(meta.issuedAt)}`
-      : "";
-  pdf.text(`OS aberta em ${formatDateTime(orderOpenedAt)} · Resp.: ${mechanicName}${reissue}`, MARGIN_L + 3, y + 14.5, {
+  pdf.text(`OS registrada em ${formatDateTime(orderOpenedAt)} · Resp.: ${mechanicName}`, MARGIN_L + 3, y + 14.5, {
     maxWidth: textMaxW,
   });
   pdf.setFontSize(6.5);
   pdf.text("Validação somente leitura — não dá acesso ao sistema da oficina.", MARGIN_L + 3, y + 19, { maxWidth: textMaxW });
-  pdf.text(`Versão v${meta.version}`, MARGIN_L + 3, y + 23.5, { maxWidth: textMaxW });
 
   if (qrDataUrl) {
     pdf.setFillColor(255, 255, 255);
@@ -397,9 +392,8 @@ function drawFooterBlock(
   const legalY = sigY + 18;
   pdf.setFontSize(6.5);
   pdf.setTextColor(82, 82, 91);
-  const finishedLine = order.finishedAt ? ` · Conclusão do serviço em ${formatDateTime(order.finishedAt)}` : "";
   pdf.text(
-    `Este documento comprova o registro digital da OS no sistema ${companyName}. Homologação original em ${formatDateTime(meta.firstRegisteredAt)}${finishedLine}.`,
+    `Este documento comprova o registro digital da OS no sistema ${companyName}. Registro em ${formatDateTime(meta.firstRegisteredAt)}.`,
     MARGIN_L,
     legalY,
     { maxWidth: 186 },
@@ -622,11 +616,6 @@ export function DocumentPreview({ orderId }: DocumentPreviewProps) {
                 Registro homologado em {formatDateTime(docMeta.firstRegisteredAt)} · OS {order.number} · Status{" "}
                 {ORDER_STATUS_LABEL[order.status]}
               </p>
-              {docMeta.version > 1 && docMeta.issuedAt !== docMeta.firstRegisteredAt ? (
-                <p className="mt-0.5 text-emerald-900/80">
-                  Reemissão v{docMeta.version} em {formatDateTime(docMeta.issuedAt)}
-                </p>
-              ) : null}
               <p className="mt-1 text-[10px] text-emerald-800/90">Validação somente leitura — não abre o painel da oficina.</p>
             </div>
             <div className="flex w-[88px] shrink-0 flex-col items-center justify-center border-l border-emerald-200 bg-white px-1.5 py-2">

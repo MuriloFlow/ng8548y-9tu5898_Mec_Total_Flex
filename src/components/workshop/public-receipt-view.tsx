@@ -87,13 +87,8 @@ export function PublicReceiptView({ token }: { token: string }) {
               <Row label="Telefone" value={formatPhone(receipt.companyPhone)} />
               <Row label="Documento" value={`${receipt.documentTypeLabel} · ${receipt.orderNumber}`} />
               <Row label="Situação da OS" value={receipt.orderStatus} />
-              <Row label="Homologação original" value={formatDateTime(receipt.registeredAt)} />
-              {receipt.issuedAt !== receipt.registeredAt ? (
-                <Row label="Esta versão emitida" value={formatDateTime(receipt.issuedAt)} />
-              ) : null}
+              <Row label="Registro da OS" value={formatDateTime(receipt.registeredAt)} />
               <Row label="OS aberta em" value={formatDateTime(receipt.orderOpenedAt)} />
-              {receipt.finishedAt ? <Row label="Serviço concluído" value={formatDateTime(receipt.finishedAt)} /> : null}
-              <Row label="Versão" value={`v${receipt.documentVersion}`} />
             </div>
 
             <div className="grid gap-2 rounded-xl border border-zinc-200 p-3 text-xs">
